@@ -2,6 +2,8 @@
 alembic/env.py
 
 Alembic environment script supporting async migrations via asyncpg.
+Reuses database connection-argument helpers from ``app.db.session`` so
+SSL and pooler settings remain consistent across app and migrations.
 """
 
 from __future__ import annotations
@@ -16,8 +18,8 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
 from app.db.base import Base
-# Import all models so Base.metadata is fully populated
 import app.db.models  # noqa: F401
+from app.db.session import build_connect_args
 
 config = context.config
 
@@ -32,9 +34,8 @@ target_metadata = Base.metadata
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
-    url = settings.DATABASE_URL
     context.configure(
-        url=url,
+        url=settings.DATABASE_URL,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -60,6 +61,7 @@ async def run_async_migrations() -> None:
     connectable = create_async_engine(
         settings.DATABASE_URL,
         poolclass=pool.NullPool,
+        connect_args=build_connect_args(settings.DATABASE_URL),
     )
 
     async with connectable.connect() as connection:
@@ -77,4 +79,3 @@ if context.is_offline_mode():
     run_migrations_offline()
 else:
     run_migrations_online()
-

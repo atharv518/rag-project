@@ -6,91 +6,104 @@ Structured logging configuration using structlog.
 * Development  → colourised, human-readable console output.
 * Production   → JSON output (one JSON object per log line).
 
-Each log record contains at minimum:
-  timestamp, level, logger, message
-and optionally:
-  request_id  (bound from middleware context).
-
-Usage
------
-    from app.core.logging import get_logger, setup_logging
-    setup_logging(settings)          # call once at startup
-    log = get_logger(__name__)
-    log.info("server started", port=8000)
+Includes automatic redaction of sensitive keys (passwords, API keys,
+tokens, connection strings, raw document content, prompts) so secrets
+or private text are never emitted to logs.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
 if TYPE_CHECKING:
     from app.core.config import Settings
 
+_SENSITIVE_KEY_MARKERS = (
+    "password",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "database_url",
+    "service_role",
+    "anon_key",
+    "prompt",
+    "document_content",
+    "raw_content",
+    "chunk_content",
+)
 
-def setup_logging(settings: "Settings") -> None:
+
+def redact_sensitive_data(
+    logger: Any, method_name: str, event_dict: dict[str, Any]
+) -> dict[str, Any]:
+    """Structlog processor that masks values whose keys indicate secrets or raw payloads."""
+    for key in list(event_dict.keys()):
+        lower_key = key.lower()
+        if any(marker in lower_key for marker in _SENSITIVE_KEY_MARKERS):
+            event_dict[key] = "[REDACTED]"
+    return event_dict
+
+
+def setup_logging(settings: Settings) -> None:
     """Configure structlog and the stdlib root logger.
 
-    Must be called exactly once during application startup (in the lifespan
+    Must be called during application startup (in the lifespan
     context manager inside ``app/main.py``).
     """
     is_development = settings.APP_ENV == "development"
-    log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.DEBUG)
+    log_level = getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO)
 
-    # ------------------------------------------------------------------ #
-    # Shared processors that run for every log event
-    # ------------------------------------------------------------------ #
     shared_processors: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_logger_name,
         structlog.stdlib.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
+        redact_sensitive_data,
     ]
 
     if is_development:
-        # Human-readable colourised output for local development
-        processors: list[structlog.types.Processor] = [
-            *shared_processors,
-            structlog.dev.ConsoleRenderer(colors=True),
-        ]
+        renderer: structlog.types.Processor = structlog.dev.ConsoleRenderer(colors=True)
     else:
-        # Machine-readable JSON for staging / production
-        processors = [
-            *shared_processors,
-            structlog.processors.dict_tracebacks,
-            structlog.processors.JSONRenderer(),
-        ]
+        shared_processors.append(structlog.processors.dict_tracebacks)
+        renderer = structlog.processors.JSONRenderer()
 
     structlog.configure(
-        processors=processors,
-        wrapper_class=structlog.make_filtering_bound_logger(log_level),
-        context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(sys.stdout),
+        processors=[
+            *shared_processors,
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
+        ],
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        wrapper_class=structlog.stdlib.BoundLogger,
         cache_logger_on_first_use=True,
     )
 
-    # Keep stdlib logging in sync so that third-party libraries
-    # (uvicorn, sqlalchemy, httpx, …) also respect the log level.
-    logging.basicConfig(
-        format="%(message)s",
-        stream=sys.stdout,
-        level=log_level,
+    formatter = structlog.stdlib.ProcessorFormatter(
+        foreign_pre_chain=shared_processors,
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            renderer,
+        ],
     )
-    # Silence noisy libraries in production
+
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(formatter)
+
+    root_logger = logging.getLogger()
+    root_logger.handlers.clear()
+    root_logger.addHandler(handler)
+    root_logger.setLevel(log_level)
+
     if not is_development:
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:
-    """Return a structlog bound logger namespaced to *name*.
-
-    Example::
-
-        log = get_logger(__name__)
-        log.info("processing document", document_id=str(doc.id))
-    """
+    """Return a structlog bound logger namespaced to *name*."""
     return structlog.get_logger(name)

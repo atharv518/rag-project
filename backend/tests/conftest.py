@@ -2,6 +2,7 @@
 tests/conftest.py
 
 Shared pytest fixtures for the backend test suite.
+Isolated from any local .env file so tests never touch production credentials.
 """
 
 from __future__ import annotations
@@ -13,8 +14,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-# Set testing environment variables before importing app
+# Isolate test suite from local .env and production databases before app import
 os.environ["APP_ENV"] = "testing"
+os.environ["RAG_IGNORE_DOTENV"] = "1"
 os.environ["APP_DEBUG"] = "false"
 os.environ["DATABASE_URL"] = "postgresql+asyncpg://postgres:postgres@localhost:5432/test_db"
 os.environ["JWT_SECRET_KEY"] = "test-secret-key-must-be-at-least-32-characters-long"
@@ -51,4 +53,3 @@ def mock_db_unhealthy():
     with patch("app.api.v1.health.check_db_connection", new_callable=AsyncMock) as mock:
         mock.return_value = False
         yield mock
-

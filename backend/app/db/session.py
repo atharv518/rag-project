@@ -1,19 +1,13 @@
 """
 app/db/session.py
 
-Async SQLAlchemy engine and session factory.
+Async SQLAlchemy engine, connection-option builders, and session factory.
 
-Pool strategy is selected automatically from the DATABASE_URL port:
-  - Port 5432  (direct connection) → QueuePool (persistent connections).
-  - Port 6543  (Supabase transaction pooler) → NullPool + prepared-
-    statement caching disabled (pgbouncer compatibility).
-
-Exports
--------
-engine              – AsyncEngine instance (created at import time).
-async_session_maker – AsyncSession factory bound to ``engine``.
-get_db()            – FastAPI dependency yielding a session per request.
-check_db_connection() – Startup health probe.
+Pool and driver strategy is selected automatically from the DATABASE_URL:
+  - Local / non-Supabase connections on port 5432 → QueuePool with pre-ping.
+  - Supabase hosts (session pooler on 5432 or transaction pooler on 6543)
+    or any URL targeting port 6543 → NullPool, SSL required, and asyncpg
+    prepared-statement caching disabled for PgBouncer/Supavisor safety.
 """
 
 from __future__ import annotations
@@ -22,6 +16,7 @@ from collections.abc import AsyncGenerator
 from typing import Any
 
 import structlog
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -29,47 +24,56 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import NullPool
-from sqlalchemy import text
 
 from app.core.config import settings
 
 log = structlog.get_logger(__name__)
 
-# ------------------------------------------------------------------ #
-# Detect pool mode from DATABASE_URL
-# ------------------------------------------------------------------ #
 
-_IS_SUPABASE: bool = "supabase." in settings.DATABASE_URL
-_USE_NULL_POOL: bool = ":6543" in settings.DATABASE_URL or _IS_SUPABASE
+def is_supabase_url(database_url: str) -> bool:
+    """Return True if the connection URL targets a Supabase Postgres host."""
+    return "supabase." in database_url.lower()
 
-connect_args: dict[str, Any] = {}
-if _IS_SUPABASE:
-    connect_args["ssl"] = "require"
-    connect_args["statement_cache_size"] = 0
-    connect_args["prepared_statement_cache_size"] = 0
 
-if _USE_NULL_POOL:
-    # Supabase connection pooler
-    engine: AsyncEngine = create_async_engine(
-        settings.DATABASE_URL,
-        poolclass=NullPool,
-        connect_args=connect_args,
-        echo=settings.APP_DEBUG,
-    )
-    log.debug("database engine created", pool="NullPool", reason="Supabase pooler detected")
-else:
-    # Direct local connection
-    engine = create_async_engine(
-        settings.DATABASE_URL,
+def should_use_null_pool(database_url: str) -> bool:
+    """Return True when SQLAlchemy-side pooling should be bypassed."""
+    return ":6543" in database_url or is_supabase_url(database_url)
+
+
+def build_connect_args(database_url: str) -> dict[str, Any]:
+    """Build asyncpg connect_args appropriate for direct vs Supabase pooler targets."""
+    connect_args: dict[str, Any] = {}
+    if is_supabase_url(database_url) or ":6543" in database_url:
+        connect_args["ssl"] = "require"
+        connect_args["statement_cache_size"] = 0
+        connect_args["prepared_statement_cache_size"] = 0
+    return connect_args
+
+
+def create_async_db_engine(database_url: str, *, debug: bool = False) -> AsyncEngine:
+    """Construct an AsyncEngine configured for the given database URL."""
+    connect_args = build_connect_args(database_url)
+    if should_use_null_pool(database_url):
+        db_engine = create_async_engine(
+            database_url,
+            poolclass=NullPool,
+            connect_args=connect_args,
+            echo=debug,
+        )
+        log.debug("database engine created", pool="NullPool")
+        return db_engine
+
+    db_engine = create_async_engine(
+        database_url,
         pool_pre_ping=True,
         connect_args=connect_args,
-        echo=settings.APP_DEBUG,
+        echo=debug,
     )
-    log.debug("database engine created", pool="QueuePool", reason="local connection detected")
+    log.debug("database engine created", pool="QueuePool")
+    return db_engine
 
-# ------------------------------------------------------------------ #
-# Session factory
-# ------------------------------------------------------------------ #
+
+engine: AsyncEngine = create_async_db_engine(settings.DATABASE_URL, debug=settings.APP_DEBUG)
 
 async_session_maker: async_sessionmaker[AsyncSession] = async_sessionmaker(
     engine,
@@ -78,19 +82,8 @@ async_session_maker: async_sessionmaker[AsyncSession] = async_sessionmaker(
 )
 
 
-# ------------------------------------------------------------------ #
-# FastAPI dependency
-# ------------------------------------------------------------------ #
-
-
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """Yield an ``AsyncSession`` for the duration of a single request.
-
-    Usage in a route::
-
-        async def my_route(db: AsyncSession = Depends(get_db)):
-            ...
-    """
+    """Yield an ``AsyncSession`` for the duration of a single request."""
     async with async_session_maker() as session:
         try:
             yield session
@@ -98,18 +91,8 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             await session.close()
 
 
-# ------------------------------------------------------------------ #
-# Startup connectivity probe
-# ------------------------------------------------------------------ #
-
-
 async def check_db_connection() -> bool:
-    """Run a lightweight query to verify the database is reachable.
-
-    Returns ``True`` on success, ``False`` (and logs the error) on failure.
-    Intended to be called during application startup and from the health
-    endpoint.
-    """
+    """Run a lightweight query to verify the database is reachable."""
     try:
         async with async_session_maker() as session:
             await session.execute(text("SELECT 1"))

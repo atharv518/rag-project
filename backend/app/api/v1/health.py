@@ -2,28 +2,25 @@
 app/api/v1/health.py
 
 Health check and diagnostic endpoints.
+Route handler delegates connectivity checks and payload assembly to keep
+routes free of business/infrastructure logic.
 """
 
 from __future__ import annotations
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse
 
-from app.core.config import settings
+from app.api.deps import get_app_settings
+from app.core.config import Settings
 from app.db.session import check_db_connection
 from app.schemas.health import HealthResponse
 
 router = APIRouter(prefix="/health", tags=["Health"])
 
 
-@router.get(
-    "",
-    response_model=HealthResponse,
-    summary="Application & Database Health Probe",
-    description="Probes API readiness and PostgreSQL connectivity.",
-)
-async def health_check() -> JSONResponse:
-    """Perform health checks on backend services."""
+async def build_health_payload(active_settings: Settings) -> tuple[int, HealthResponse]:
+    """Execute health probes and build status code + validated response model."""
     is_db_connected = await check_db_connection()
 
     app_status = "ok" if is_db_connected else "degraded"
@@ -32,13 +29,25 @@ async def health_check() -> JSONResponse:
         status.HTTP_200_OK if is_db_connected else status.HTTP_503_SERVICE_UNAVAILABLE
     )
 
-    content = {
-        "status": app_status,
-        "database": db_status,
-        "version": "0.1.0",
-        "environment": settings.APP_ENV,
-        "ai_provider_tier": settings.EXTERNAL_AI_DATA_TIER,
-    }
+    payload = HealthResponse(
+        status=app_status,
+        database=db_status,
+        version="0.1.0",
+        environment=active_settings.APP_ENV,
+        ai_provider_tier=active_settings.EXTERNAL_AI_DATA_TIER,
+    )
+    return http_code, payload
 
-    return JSONResponse(status_code=http_code, content=content)
 
+@router.get(
+    "",
+    response_model=HealthResponse,
+    summary="Application & Database Health Probe",
+    description="Probes API readiness and PostgreSQL connectivity.",
+)
+async def health_check(
+    active_settings: Settings = Depends(get_app_settings),
+) -> JSONResponse:
+    """Return application and database health status."""
+    http_code, payload = await build_health_payload(active_settings)
+    return JSONResponse(status_code=http_code, content=payload.model_dump())

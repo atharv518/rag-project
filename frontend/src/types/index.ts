@@ -12,7 +12,9 @@ export interface ApiError {
 }
 
 export interface HealthStatus {
-  status: 'ok' | 'degraded'
+  status: 'ok' | 'degraded' | 'down'
   database: 'ok' | 'error'
   version: string
+  environment: string
+  ai_provider_tier: string
 }
