@@ -284,24 +284,25 @@ class PrivacyGateEnforcer:
 
         # Rule 3: Sensitive / confidential data NEVER goes to free tier or unapproved providers.
         # Neither is_test_data nor ALLOW_ORG_DATA_ON_FREE_TIER can override this rule.
-        if classification in SENSITIVE_CLASSIFICATIONS:
-            if policy.tier != AIProviderTier.PAID or not policy.approved_for_sensitive_data:
-                reason = (
-                    f"Data classification '{classification.value}' cannot be sent to provider "
-                    f"'{policy.provider_name}' on tier '{policy.tier.value}' "
-                    f"(approved_for_sensitive_data={policy.approved_for_sensitive_data})."
-                )
-                self._log_blocked(
-                    reason=reason,
-                    classification=classification.value,
-                    provider=policy.provider_name,
-                    model=safe_model,
-                    tier=policy.tier.value,
-                    organization_id=organization_id,
-                    is_test_data=is_test_data,
-                    is_fallback=is_fallback,
-                )
-                raise PrivacyPolicyViolationError(reason)
+        if classification in SENSITIVE_CLASSIFICATIONS and (
+            policy.tier != AIProviderTier.PAID or not policy.approved_for_sensitive_data
+        ):
+            reason = (
+                f"Data classification '{classification.value}' cannot be sent to provider "
+                f"'{policy.provider_name}' on tier '{policy.tier.value}' "
+                f"(approved_for_sensitive_data={policy.approved_for_sensitive_data})."
+            )
+            self._log_blocked(
+                reason=reason,
+                classification=classification.value,
+                provider=policy.provider_name,
+                model=safe_model,
+                tier=policy.tier.value,
+                organization_id=organization_id,
+                is_test_data=is_test_data,
+                is_fallback=is_fallback,
+            )
+            raise PrivacyPolicyViolationError(reason)
 
         # Rule 4: Fail closed unless classification is explicitly safe or approved paid
         if classification not in SAFE_NON_CONFIDENTIAL_CLASSIFICATIONS and (
@@ -322,23 +323,26 @@ class PrivacyGateEnforcer:
 
         # Rule 5: Organization-scoped operations on the free tier are strictly restricted to
         # explicitly approved non-confidential test data (when ALLOW_ORG_DATA_ON_FREE_TIER=True).
-        if organization_id and policy.tier == AIProviderTier.FREE:
-            if not (self._allow_org_test_on_free_tier() and is_test_data):
-                reason = (
-                    "Organization-scoped RAG operations on the free tier require "
-                    "ALLOW_ORG_DATA_ON_FREE_TIER=true, is_test_data=true, and non-confidential classification."
-                )
-                self._log_blocked(
-                    reason=reason,
-                    classification=classification.value,
-                    provider=policy.provider_name,
-                    model=safe_model,
-                    tier=policy.tier.value,
-                    organization_id=organization_id,
-                    is_test_data=is_test_data,
-                    is_fallback=is_fallback,
-                )
-                raise PrivacyPolicyViolationError(reason)
+        if (
+            organization_id
+            and policy.tier == AIProviderTier.FREE
+            and not (self._allow_org_test_on_free_tier() and is_test_data)
+        ):
+            reason = (
+                "Organization-scoped RAG operations on the free tier require "
+                "ALLOW_ORG_DATA_ON_FREE_TIER=true, is_test_data=true, and non-confidential classification."
+            )
+            self._log_blocked(
+                reason=reason,
+                classification=classification.value,
+                provider=policy.provider_name,
+                model=safe_model,
+                tier=policy.tier.value,
+                organization_id=organization_id,
+                is_test_data=is_test_data,
+                is_fallback=is_fallback,
+            )
+            raise PrivacyPolicyViolationError(reason)
 
         log.info(
             "privacy_gate_decision",

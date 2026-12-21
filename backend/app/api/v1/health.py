@@ -8,6 +8,8 @@ routes free of business/infrastructure logic.
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, status
 from fastapi.responses import JSONResponse
 
@@ -46,7 +48,7 @@ async def build_health_payload(active_settings: Settings) -> tuple[int, HealthRe
     description="Probes API readiness and PostgreSQL connectivity.",
 )
 async def health_check(
-    active_settings: Settings = Depends(get_app_settings),
+    active_settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> JSONResponse:
     """Return application and database health status."""
     http_code, payload = await build_health_payload(active_settings)

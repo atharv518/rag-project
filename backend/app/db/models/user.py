@@ -18,9 +18,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
+    from app.db.models.document import Document
     from app.db.models.membership import Membership
     from app.db.models.organization import Organization
-    from app.db.models.document import Document
     from app.db.models.usage_record import UsageRecord
 
 

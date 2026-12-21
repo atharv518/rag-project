@@ -15,14 +15,14 @@ from app.db.models.user import User
 
 __all__ = [
     "Base",
-    "TimestampMixin",
-    "User",
-    "Organization",
-    "Membership",
-    "MembershipRole",
     "Document",
+    "DocumentChunk",
     "DocumentStatus",
     "DocumentVisibility",
-    "DocumentChunk",
+    "Membership",
+    "MembershipRole",
+    "Organization",
+    "TimestampMixin",
     "UsageRecord",
+    "User",
 ]
