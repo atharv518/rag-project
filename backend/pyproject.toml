@@ -1,5 +1,5 @@
 [project]
-name = "rag-project-backend"
+name = "novaknowledge-backend"
 version = "0.1.0"
 description = "Multi-tenant RAG platform backend"
 requires-python = ">=3.11"

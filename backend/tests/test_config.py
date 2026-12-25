@@ -41,7 +41,7 @@ def test_valid_production_settings() -> None:
     assert s.APP_DEBUG is False
 
 
-@pytest.mark.parametrize("bad_dim", [0, -1, 512, 2048, 3072])
+@pytest.mark.parametrize("bad_dim", [0, -1, 512, 1536, 2048, 3072])
 def test_invalid_embedding_dimensions_rejected(bad_dim: int) -> None:
     with pytest.raises(ValidationError):
         Settings(APP_ENV="testing", EMBEDDING_DIMENSIONS=bad_dim)

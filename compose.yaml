@@ -1,0 +1,51 @@
+name: novaknowledge
+
+x-postgres: &postgres
+  image: pgvector/pgvector:1.0.0-pg16-bookworm
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB -h 127.0.0.1"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+services:
+  db:
+    <<: *postgres
+    profiles: [dev]
+    environment:
+      POSTGRES_DB: nova_dev
+      POSTGRES_USER: nova_dev
+      POSTGRES_PASSWORD: local_only
+    volumes:
+      - devdata:/var/lib/postgresql/data
+
+  backend:
+    profiles: [dev]
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    ports: ["127.0.0.1:8000:8000"]
+    environment:
+      RAG_IGNORE_DOTENV: "1"
+      APP_ENV: development
+      DATABASE_URL: postgresql+asyncpg://nova_dev:local_only@db:5432/nova_dev
+    command: ["sh", "-ec", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health',timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  test-db:
+    <<: *postgres
+    profiles: [test]
+    environment:
+      POSTGRES_DB: nova_test
+      POSTGRES_USER: nova_test
+      POSTGRES_PASSWORD: test_only
+    ports: ["127.0.0.1:55432:5432"]
+    tmpfs: [/var/lib/postgresql/data]
+
+volumes:
+  devdata:

@@ -57,8 +57,8 @@ def test_document_and_chunk_scope_and_vector_dimension() -> None:
     assert doc_table.c.owner_user_id.nullable is True
 
     chunk_table = DocumentChunk.__table__
-    assert chunk_table.c.organization_id.nullable is True
-    assert chunk_table.c.owner_user_id.nullable is True
+    assert {"organization_id", "owner_user_id", "visibility"}.isdisjoint(chunk_table.c.keys())
+    assert not chunk_table.c.document_id.nullable
     assert chunk_table.c.embedding.type.dim == settings.EMBEDDING_DIMENSIONS
 
 
@@ -102,10 +102,10 @@ def test_session_url_pool_and_ssl_detection() -> None:
 def test_alembic_offline_upgrade_and_downgrade_sql() -> None:
     """Alembic generates valid offline SQL for both upgrade head and downgrade to base."""
     backend_dir = Path(__file__).resolve().parent.parent
-    alembic_exe = Path(sys.executable).parent / "alembic"
+    alembic = [sys.executable, "-m", "alembic"]
 
     up = subprocess.run(
-        [str(alembic_exe), "upgrade", "head", "--sql"],
+        [*alembic, "upgrade", "head", "--sql"],
         cwd=str(backend_dir),
         capture_output=True,
         text=True,
@@ -117,7 +117,7 @@ def test_alembic_offline_upgrade_and_downgrade_sql() -> None:
     assert "ix_document_chunks_embedding_hnsw" in up.stdout
 
     down = subprocess.run(
-        [str(alembic_exe), "downgrade", "0001_initial_schema:base", "--sql"],
+        [*alembic, "downgrade", "head:base", "--sql"],
         cwd=str(backend_dir),
         capture_output=True,
         text=True,

@@ -71,10 +71,12 @@ class User(Base, TimestampMixin):
     owned_documents: Mapped[list[Document]] = relationship(
         "Document",
         back_populates="owner_user",
+        passive_deletes="all",
         foreign_keys="Document.owner_user_id",
     )
     usage_records: Mapped[list[UsageRecord]] = relationship(
         "UsageRecord",
+        passive_deletes="all",
         back_populates="user",
     )
 

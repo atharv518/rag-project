@@ -2,7 +2,7 @@
 app/db/models/document_chunk.py
 
 SQLAlchemy ORM model for the 'document_chunks' table.
-Stores text fragments, their vector embeddings, and chunk metadata.
+Access scope always comes from the parent document, never from chunk metadata.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.core.config import settings
+from app.core.config import SCHEMA_EMBEDDING_DIMENSIONS
 from app.db.base import Base
 
 if TYPE_CHECKING:
@@ -39,24 +39,12 @@ class DocumentChunk(Base):
         nullable=False,
         index=True,
     )
-    organization_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("organizations.id", ondelete="CASCADE"),
-        nullable=True,
-        index=True,
-    )
-    owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
     content: Mapped[str] = mapped_column(
         Text,
         nullable=False,
     )
     embedding: Mapped[list[float] | None] = mapped_column(
-        Vector(settings.EMBEDDING_DIMENSIONS),
+        Vector(SCHEMA_EMBEDDING_DIMENSIONS),
         nullable=True,
     )
     chunk_index: Mapped[int | None] = mapped_column(
@@ -74,11 +62,6 @@ class DocumentChunk(Base):
     chunk_metadata: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB,
         nullable=True,
-    )
-    visibility: Mapped[str] = mapped_column(
-        String(50),
-        nullable=False,
-        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -10,12 +10,25 @@ jobs:
   backend:
     name: Backend Lint, Compile & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:1.0.0-pg16-bookworm
+        env:
+          POSTGRES_DB: nova_test
+          POSTGRES_USER: nova_test
+          POSTGRES_PASSWORD: test_only
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U nova_test -d nova_test"
+          --health-interval 3s --health-timeout 3s --health-retries 20
     defaults:
       run:
         working-directory: backend
     env:
       APP_ENV: testing
       RAG_IGNORE_DOTENV: "1"
+      NOVA_LIVE_TESTS: "1"
       APP_DEBUG: "false"
       DATABASE_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/test_db
       JWT_SECRET_KEY: ci-test-secret-key-must-be-at-least-32-characters-long
@@ -39,13 +52,13 @@ jobs:
           pip install -r requirements.txt ruff
 
       - name: Run Ruff lint check
-        run: ruff check app alembic tests
+        run: ruff check app alembic tests scripts
 
       - name: Check Python bytecode compilation
-        run: python -m compileall -q app alembic tests
+        run: python -m compileall -q app alembic tests scripts
 
       - name: Run Pytest suite
-        run: pytest -v
+        run: python -m pytest -v
 
   frontend:
     name: Frontend Typecheck & Production Build

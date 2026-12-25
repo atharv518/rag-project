@@ -28,8 +28,7 @@ _INSECURE_JWT_MARKERS = (
     "example",
 )
 
-_ALLOWED_GEMINI_EMBEDDING_DIMS = frozenset({768, 1536})
-_MAX_PGVECTOR_HNSW_DIMS = 2000
+SCHEMA_EMBEDDING_DIMENSIONS = 768
 
 
 def _resolve_env_file() -> str | None:
@@ -72,7 +71,7 @@ class Settings(BaseSettings):
     # Gemini / LLM
     # ------------------------------------------------------------------ #
     GEMINI_API_KEY: str = ""
-    GEMINI_LLM_MODEL: str = "gemini-2.0-flash"
+    GEMINI_LLM_MODEL: str = "gemini-3.6-flash"
     LLM_REQUEST_TIMEOUT_SECONDS: int = 30
     LLM_MAX_RETRIES: int = 3
 
@@ -80,7 +79,7 @@ class Settings(BaseSettings):
     # Embeddings
     # ------------------------------------------------------------------ #
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
-    EMBEDDING_DIMENSIONS: int = 768
+    EMBEDDING_DIMENSIONS: int = SCHEMA_EMBEDDING_DIMENSIONS
     EMBEDDING_PROVIDER: str = "gemini"
     EMBEDDING_REQUEST_TIMEOUT_SECONDS: int = 20
 
@@ -156,24 +155,9 @@ class Settings(BaseSettings):
         if not self.DATABASE_URL.strip():
             raise ValueError("DATABASE_URL must not be empty.")
 
-        if self.EMBEDDING_DIMENSIONS <= 0:
-            raise ValueError("EMBEDDING_DIMENSIONS must be a positive integer.")
-
-        if self.EMBEDDING_DIMENSIONS > _MAX_PGVECTOR_HNSW_DIMS:
-            raise ValueError(
-                f"EMBEDDING_DIMENSIONS ({self.EMBEDDING_DIMENSIONS}) exceeds pgvector HNSW "
-                f"vector index limit ({_MAX_PGVECTOR_HNSW_DIMS})."
-            )
-
-        if (
-            self.EMBEDDING_PROVIDER == "gemini"
-            and self.GEMINI_EMBEDDING_MODEL == "gemini-embedding-001"
-            and self.EMBEDDING_DIMENSIONS not in _ALLOWED_GEMINI_EMBEDDING_DIMS
-        ):
-            raise ValueError(
-                f"gemini-embedding-001 with pgvector HNSW supports dimensions "
-                f"{sorted(_ALLOWED_GEMINI_EMBEDDING_DIMS)}, got {self.EMBEDDING_DIMENSIONS}."
-            )
+        if self.EMBEDDING_DIMENSIONS != SCHEMA_EMBEDDING_DIMENSIONS:
+            raise ValueError("EMBEDDING_DIMENSIONS must match the 768-dimensional schema. "
+                             "Use a new migration and re-index before changing it.")
 
         if self.CHUNK_SIZE_TOKENS <= 0:
             raise ValueError("CHUNK_SIZE_TOKENS must be positive.")

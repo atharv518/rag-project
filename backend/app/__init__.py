@@ -1,1 +1,1 @@
-"""RAG Project backend application package."""
+"""NovaKnowledge backend application package."""

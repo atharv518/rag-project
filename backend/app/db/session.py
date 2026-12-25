@@ -59,6 +59,7 @@ def create_async_db_engine(database_url: str, *, debug: bool = False) -> AsyncEn
             poolclass=NullPool,
             connect_args=connect_args,
             echo=debug,
+            hide_parameters=True,
         )
         log.debug("database engine created", pool="NullPool")
         return db_engine
@@ -68,6 +69,7 @@ def create_async_db_engine(database_url: str, *, debug: bool = False) -> AsyncEn
         pool_pre_ping=True,
         connect_args=connect_args,
         echo=debug,
+        hide_parameters=True,
     )
     log.debug("database engine created", pool="QueuePool")
     return db_engine
@@ -92,12 +94,19 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def check_db_connection() -> bool:
-    """Run a lightweight query to verify the database is reachable."""
+    """Check database availability and the vector column used by this application."""
     try:
         async with async_session_maker() as session:
-            await session.execute(text("SELECT 1"))
+            dimension = await session.scalar(text(
+                "SELECT atttypmod FROM pg_attribute "
+                "WHERE attrelid = to_regclass('document_chunks') AND attname = 'embedding' "
+                "AND atttypid = to_regtype('vector') AND NOT attisdropped"
+            ))
+            if dimension != settings.EMBEDDING_DIMENSIONS:
+                log.error("vector schema missing or incompatible")
+                return False
         log.info("database connection check passed")
         return True
     except Exception as exc:  # noqa: BLE001
-        log.error("database connection check failed", error=str(exc))
+        log.error("database connection check failed", error_type=type(exc).__name__)
         return False

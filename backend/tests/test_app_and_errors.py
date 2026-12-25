@@ -42,7 +42,7 @@ async def test_openapi_docs_enabled_in_debug_and_disabled_in_prod() -> None:
     async with AsyncClient(transport=ASGITransport(app=dev_app), base_url="http://test") as ac:
         resp = await ac.get("/openapi.json")
         assert resp.status_code == 200
-        assert resp.json()["info"]["title"] == "RAG Project API"
+        assert resp.json()["info"]["title"] == "NovaKnowledge API"
 
     prod_like_app = create_app(Settings(APP_ENV="testing", APP_DEBUG=False))
     async with AsyncClient(
@@ -103,6 +103,7 @@ async def test_error_handlers_and_request_id_propagation() -> None:
         assert r3.status_code == 500
         body3 = r3.json()
         assert body3["error"]["code"] == "INTERNAL_ERROR"
+        assert r3.headers["X-Request-ID"] == body3["error"]["request_id"]
         assert "db_password" not in body3["error"]["message"]
         assert "RuntimeError" not in body3["error"]["message"]
 
@@ -116,6 +117,7 @@ def test_logging_redacts_sensitive_fields() -> None:
         "database_url": "postgresql://user:pass@host/db",
         "prompt": "confidential user text",
         "document_id": "doc-123",
+        "metadata": {"records": [{"raw_record": "private"}, {"prompt": "private"}]},
     }
     sanitized = redact_sensitive_data(None, "info", event)
     assert sanitized["gemini_api_key"] == "[REDACTED]"
@@ -123,3 +125,14 @@ def test_logging_redacts_sensitive_fields() -> None:
     assert sanitized["database_url"] == "[REDACTED]"
     assert sanitized["prompt"] == "[REDACTED]"
     assert sanitized["document_id"] == "doc-123"
+    assert "private" not in str(sanitized)
+
+
+@pytest.mark.anyio
+async def test_cors_limits_browser_access(client) -> None:
+    for origin, allowed in [("http://localhost:5173", True), ("https://other.invalid", False)]:
+        response = await client.options(
+            "/api/v1/health", headers={"Origin": origin, "Access-Control-Request-Method": "GET"}
+        )
+        assert response.status_code == (200 if allowed else 400)
+        assert response.headers.get("access-control-allow-origin") == (origin if allowed else None)

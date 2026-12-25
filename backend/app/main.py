@@ -70,7 +70,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     active_settings = app_settings or settings
 
     application = FastAPI(
-        title="RAG Project API",
+        title="NovaKnowledge API",
         description="Multi-tenant public, personal, and enterprise AI/RAG knowledge platform API.",
         version="0.1.0",
         docs_url="/docs" if active_settings.APP_DEBUG else None,
@@ -101,7 +101,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
     @application.get("/", tags=["Root"])
     async def root() -> dict[str, str | None]:
         return {
-            "name": "RAG Project API",
+            "name": "NovaKnowledge API",
             "version": "0.1.0",
             "docs": "/docs" if active_settings.APP_DEBUG else None,
         }

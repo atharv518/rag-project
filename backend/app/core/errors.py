@@ -132,6 +132,7 @@ def _error_response(
     request_id: str = getattr(request.state, "request_id", "")
     return JSONResponse(
         status_code=status_code,
+        headers={"X-Request-ID": request_id},
         content={
             "error": {
                 "code": error_code,
@@ -152,7 +153,6 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     log.warning(
         "application error",
         error_code=exc.error_code,
-        message=exc.message,
         status_code=exc.status_code,
     )
     return _error_response(exc.status_code, exc.error_code, exc.message, request)
@@ -167,7 +167,7 @@ async def validation_error_handler(
         f"{'.'.join(str(l) for l in e['loc'])}: {e['msg']}"
         for e in exc.errors()
     )
-    log.info("request validation error", details=details)
+    log.info("request validation error", count=len(exc.errors()))
     return _error_response(
         HTTP_422_UNPROCESSABLE_CONTENT,
         "VALIDATION_ERROR",
@@ -178,7 +178,8 @@ async def validation_error_handler(
 
 async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Catch-all handler for unexpected 500 errors."""
-    log.exception("unhandled exception", exc_info=exc)
+    log.error("unhandled exception", error_type=type(exc).__name__,
+              request_id=getattr(request.state, "request_id", ""))
     return _error_response(
         HTTP_500_INTERNAL_SERVER_ERROR,
         "INTERNAL_ERROR",

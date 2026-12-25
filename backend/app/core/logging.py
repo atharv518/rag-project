@@ -36,6 +36,10 @@ _SENSITIVE_KEY_MARKERS = (
     "document_content",
     "raw_content",
     "chunk_content",
+    "raw_record",
+    "history",
+    "passage",
+    "question",
 )
 
 
@@ -47,6 +51,13 @@ def redact_sensitive_data(
         lower_key = key.lower()
         if any(marker in lower_key for marker in _SENSITIVE_KEY_MARKERS):
             event_dict[key] = "[REDACTED]"
+        elif isinstance(event_dict[key], dict):
+            event_dict[key] = redact_sensitive_data(logger, method_name, event_dict[key].copy())
+        elif isinstance(event_dict[key], list):
+            event_dict[key] = [
+                redact_sensitive_data(logger, method_name, item.copy())
+                if isinstance(item, dict) else item for item in event_dict[key]
+            ]
     return event_dict
 
 

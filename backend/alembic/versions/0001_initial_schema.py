@@ -12,7 +12,6 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 from alembic import op
-from app.core.config import settings
 
 # revision identifiers, used by Alembic.
 revision: str = "0001_initial_schema"
@@ -111,7 +110,7 @@ def upgrade() -> None:
         sa.Column("organization_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True),
         sa.Column("owner_user_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
         sa.Column("content", sa.Text(), nullable=False),
-        sa.Column("embedding", Vector(settings.EMBEDDING_DIMENSIONS), nullable=True),
+        sa.Column("embedding", Vector(768), nullable=True),
         sa.Column("chunk_index", sa.Integer(), nullable=True),
         sa.Column("page_number", sa.Integer(), nullable=True),
         sa.Column("section", sa.String(length=255), nullable=True),

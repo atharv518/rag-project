@@ -11,7 +11,7 @@ import enum
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Enum, ForeignKey, String, Text
+from sqlalchemy import BigInteger, CheckConstraint, Enum, ForeignKey, String, Text, event
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -42,6 +42,14 @@ class Document(Base, TimestampMixin):
     """Document entity representing an uploaded knowledge file."""
 
     __tablename__ = "documents"
+    __table_args__ = (
+        CheckConstraint(
+            "(visibility = 'public' AND owner_user_id IS NULL AND organization_id IS NULL) OR "
+            "(visibility = 'personal' AND owner_user_id IS NOT NULL AND organization_id IS NULL) OR "
+            "(visibility = 'organization' AND owner_user_id IS NULL AND organization_id IS NOT NULL)",
+            name="ck_documents_ownership",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -56,7 +64,7 @@ class Document(Base, TimestampMixin):
     )
     owner_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="SET NULL"),
+        ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
         index=True,
     )
@@ -117,4 +125,19 @@ class Document(Base, TimestampMixin):
         back_populates="document",
         cascade="all, delete-orphan",
     )
+
+
+@event.listens_for(Document, "before_insert")
+@event.listens_for(Document, "before_update")
+def validate_ownership(mapper, connection, target: Document) -> None:
+    """Validate after SQLAlchemy synchronizes relationship foreign keys."""
+    expected = {
+        DocumentVisibility.public: (False, False),
+        DocumentVisibility.personal: (True, False),
+        DocumentVisibility.organization: (False, True),
+    }
+    visibility = target.visibility if target.visibility is not None else DocumentVisibility.personal
+    actual = (target.owner_user_id is not None, target.organization_id is not None)
+    if expected.get(visibility) != actual:
+        raise ValueError("Document owner and organization must match visibility")
 

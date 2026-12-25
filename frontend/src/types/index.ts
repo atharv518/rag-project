@@ -1,5 +1,5 @@
 /**
- * Shared TypeScript types for the RAG project.
+ * Shared TypeScript types for NovaKnowledge.
  * Feature-specific types live in their respective feature directories.
  */
 

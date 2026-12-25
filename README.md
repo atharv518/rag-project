@@ -1,176 +1,82 @@
-# RAG Project
+# NovaKnowledge
 
-A scalable multi-tenant AI/RAG knowledge platform supporting **public/guest**, **authenticated personal**, and **organization** workspaces with isolated private knowledge.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 1 provides a FastAPI service, a React scaffold, database migrations, provider policy checks and a repeatable local audit. Authentication, workspace authorization, document ingestion and chat are still planned.
 
-> **Current Milestone:** Phase 1 — Project Scaffold & Database Foundation
+- [Implementation and audit plan, revision 3](sources/NovaKnowledge_Implementation_Audit_Plan_v3.docx)
+- [Phase 1 verification record](sources/Phase_1_Audit.md)
 
----
+## Start from a clean checkout
 
-## Architecture Overview
+Use Docker Desktop with Linux containers or Docker Engine with Compose v2 or newer. The development profile needs port 8000 on localhost. It has its own PostgreSQL volume and needs no cloud credentials. From the repository root run
 
-```text
-User
- ├── Public AI / Guest       (no login, limited quota, public/non-confidential knowledge)
- ├── Personal AI             (authenticated, personal workspace, no organization required)
- └── Organization AI         (tenant-scoped, RBAC-aware, enterprise data governance)
+```sh
+docker compose --profile dev up --build -d --wait
 ```
 
-### Stack & Separation of Responsibilities
-- **Backend (`backend/`):** FastAPI (Python 3.11+), SQLAlchemy 2.0 (async), Alembic, Pydantic v2, `structlog`
-  - `app/api/` — HTTP routes and FastAPI dependency injection (no business logic)
-  - `app/core/` — Pydantic settings, structured logging with secret redaction, centralized error handlers, Critical Privacy Gate
-  - `app/db/` — Async engine/session management, `Base`, and ORM models (`users`, `organizations`, `memberships`, `documents`, `document_chunks`, `usage_records`)
-  - `app/schemas/` — Request/response Pydantic schemas separated from ORM models
-  - `alembic/` — Version-controlled database migrations
-  - `tests/` — Isolated pytest suite (`APP_ENV=testing`, `RAG_IGNORE_DOTENV=1`)
-- **Frontend (`frontend/`):** Vite + React 18 + TypeScript + Tailwind CSS
-  - `src/services/api.ts` — Environment-driven API client (`VITE_API_URL`, defaults to `/api/v1`)
-  - `src/types/` — Shared TypeScript interfaces
-- **Database & Vector Store:** Supabase managed PostgreSQL + `pgvector` (`768`-dimension embeddings via `gemini-embedding-001` MRL, HNSW cosine index)
-- **Initial AI & Storage Choices:** Google Gemini (`gemini-2.0-flash`, `gemini-embedding-001`), Supabase Storage (private buckets), FastAPI `BackgroundTasks` for MVP ingestion (with durable queue migration path)
+Compose waits for PostgreSQL, runs Alembic to head, then starts FastAPI. It uses PostgreSQL 16 with pgvector 1.0.0 and a Python 3.12 image. The Compose credentials are exclusively for local containers. The database has no published host port. The backend build excludes local environment files.
 
----
+- [Health](http://127.0.0.1:8000/api/v1/health) returns HTTP 200 when the database and expected vector column are ready. Network failures, missing tables or incompatible dimensions yield 503.
+- [Swagger](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) are available with debug enabled. Each response carries an X-Request-ID.
+- Check startup failures with `docker compose --profile dev logs backend db`.
 
-## Privacy & Data-Handling Restrictions
+For the UI install Node.js 22 or 24 with npm. From the project root in a second terminal run
 
-> [!CAUTION]
-> **Critical Privacy Gate (Mandatory Policy):**
-> - **Gemini API Free Tier:** Permitted **only** with synthetic, public, or explicitly approved non-confidential test data.
-> - **Confidential / Sensitive Data:** Real confidential organizational documents, personal sensitive data, PII, employee records, customer data, and financial records are **strictly blocked** from unpaid/free external AI providers.
-> - **No Override / No Silent Fallback:** `is_test_data=True` and `ALLOW_ORG_DATA_ON_FREE_TIER=true` never override sensitive/confidential data classifications, and silent fallback from a paid tier to an unpaid tier is blocked (`app/core/privacy_gate.py`).
-> - **Mandatory Release Gate:** Before enabling real organization uploads/queries, you must complete: (1) provider & data-use review, (2) approved data classification policy, (3) verified backend enforcement, (4) user-facing disclosures and contracts, and (5) explicit release sign-off.
-
----
-
-## Prerequisites
-
-- **Python:** 3.11+
-- **Node.js:** 20+ (and `npm`)
-- **Supabase Project:** PostgreSQL with `pgvector` enabled and a private storage bucket (`ragproject-documents`)
-- **Google AI Studio API Key:** Free-tier key for development/synthetic testing only
-- *(Optional for local disposable DB testing)* Docker or local PostgreSQL 15+ with `pgvector`
-
----
-
-## Environment Variable Setup
-
-### Backend (`backend/.env`)
-Copy `backend/.env.example` to `backend/.env` (never commit `.env`):
-
-```bash
-cp backend/.env.example backend/.env
-```
-
-Key variables to configure manually:
-- `DATABASE_URL` — Supabase PostgreSQL connection string (`postgresql+asyncpg://...`, URL-encode special password characters)
-- `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`
-- `GEMINI_API_KEY` — Kept strictly backend-only
-- `JWT_SECRET_KEY` — Strong random secret (>= 32 chars; e.g., `openssl rand -hex 32`)
-- `EXTERNAL_AI_DATA_TIER` — `free` (dev/synthetic only) or `paid` (contractual non-training SLA)
-- `ALLOW_ORG_DATA_ON_FREE_TIER` — Keep `false` (must be `false` in production)
-- `APP_ENV` — `development`, `testing`, `staging`, or `production` (staging/production reject debug mode, default JWT secrets, localhost DB URLs, and wildcard CORS)
-
-### Frontend (`frontend/.env.local`)
-Copy `frontend/.env.example` to `frontend/.env.local` if overriding the API base URL:
-
-```bash
-cp frontend/.env.example frontend/.env.local
-```
-
-Never place backend keys, service-role keys, or AI provider API keys in `VITE_*` variables.
-
----
-
-## Database & Alembic Migration Setup
-
-### 1. Enable `pgvector` (One-Time Dashboard Step)
-In the Supabase SQL Editor, run:
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-
-### 2. Connection Types
-- **Local Dev (IPv4 networks) — Session Pooler (port `5432`):** Use `aws-*-<region>.pooler.supabase.com:5432`.
-- **Serverless / Production — Transaction Pooler (port `6543`):** Uses `NullPool` and automatically disables asyncpg prepared statement caching (`statement_cache_size=0`) with `ssl=require`.
-
-### 3. Safe Alembic Migration Procedure
-> [!WARNING]
-> Never run destructive downgrades or untested migrations directly against a production database. Always verify `upgrade` and `downgrade` against a **disposable test database** first.
-
-```bash
-cd backend
-
-# Check current applied revision
-alembic current
-
-# Preview SQL without executing against the database
-alembic upgrade head --sql
-alembic downgrade 0001_initial_schema:base --sql
-
-# Apply migrations to target database
-alembic upgrade head
-
-# Roll back one revision (disposable/dev DB only)
-alembic downgrade -1
-```
-
----
-
-## Backend Setup & Local Development
-
-```bash
-cd backend
-python -m venv .venv
-
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# Linux/macOS:
-# source .venv/bin/activate
-
-pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
-```
-
-Verify health endpoint:
-```bash
-curl http://localhost:8000/api/v1/health
-```
-
-Run backend automated tests:
-```bash
-cd backend
-pytest -v
-```
-
-*(Optional)* Run static checks if `ruff` is installed:
-```bash
-ruff check app alembic tests
-python -m compileall -q app alembic tests
-```
-
----
-
-## Frontend Setup & Production Build
-
-```bash
+```sh
 cd frontend
-npm install
-
-# Start local dev server (http://localhost:5173, proxies /api -> http://localhost:8000)
-npm run dev
-
-# Run TypeScript check
+npm ci
 npm run typecheck
-
-# Run production build
 npm run build
+npm run dev
 ```
 
----
+Open [localhost:5173](http://localhost:5173). The screen displays NovaKnowledge and a workspace description. [Proxied health](http://localhost:5173/api/v1/health) should match the API. The default client base is `/api/v1`. Set VITE_API_URL only for a different backend. VITE variables are public.
 
-## Known Limitations & Outstanding Manual Tasks
+Stop services from the root with `docker compose --profile dev down`. This retains development rows. Avoid volume removal unless you intend to discard them.
 
-1. **No Local Disposable PostgreSQL / Docker in Current Environment:** Live Alembic `upgrade` → `downgrade` → `re-upgrade` execution against a disposable local `pgvector` container requires Docker or a dedicated disposable test database URL (`TEST_DATABASE_URL`). Offline DDL generation (`--sql`) is verified in `tests/test_models.py`.
-2. **Free-Tier Data Privacy:** Real organization confidential data is blocked by `PrivacyGateEnforcer` while `EXTERNAL_AI_DATA_TIER=free`.
-3. **Manual External Steps:** Creating the private `ragproject-documents` bucket in Supabase Storage, enabling `pgvector`, and reviewing Gemini API Terms of Service remain manual dashboard/account responsibilities.
-4. **MVP Background Execution:** Phase 4 will initially use FastAPI `BackgroundTasks` (in-process, non-durable on restarts) before migrating to a durable queue (Celery + Redis) when production load requires it.
+## Verify the backend
+
+From the repository root in PowerShell, use Python 3.12 or newer. The tests ignore backend/.env. Run the full audit with the separate test profile.
+
+```powershell
+docker compose --profile test up -d --wait
+Set-Location backend
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements.txt ruff
+.venv/Scripts/ruff.exe check app alembic tests scripts
+.venv/Scripts/python.exe -m compileall -q app alembic tests scripts
+$env:NOVA_LIVE_TESTS = '1'
+.venv/Scripts/python.exe -m pytest -v
+Remove-Item Env:NOVA_LIVE_TESTS
+Set-Location ..
+docker compose --profile test stop test-db
+```
+
+On Linux or macOS use `.venv/bin/python` and `.venv/bin/ruff`. Run `NOVA_LIVE_TESTS=1 .venv/bin/python -m pytest -v` from backend. Omitting the flag skips the live round trip. GitHub Actions provisions its own pgvector service and enables the test.
+
+The test service binds only to 127.0.0.1 on port 55432. It uses temporary memory-backed storage. The test never accepts an arbitrary TEST_DATABASE_URL. It verifies the dedicated nova_test account and database, creates a randomly named database from template0 and removes only that database after a successful create. Never point a port forward at this port. Migration rollbacks belong exclusively in a disposable database.
+
+To check outage recovery, run the dev profile first. Stop only its database with `docker compose --profile dev stop db`. Request health and expect 503. Restore it with `docker compose --profile dev up -d --wait db` and expect 200.
+
+## Data contract and migrations
+
+FastAPI routes live under backend/app/api. Configuration, logging, error handling and provider decisions live under app/core. SQLAlchemy models and async sessions live under app/db. Typed responses live under app/schemas.
+
+- Users have distinct memberships per organization. A deferred database check prevents deleting or demoting the last admin. Promote the successor in the same transaction. Creation of the first membership belongs to Phase 3.
+- Public documents have no owner or tenant, personal documents have one user owner, and organization documents have one tenant. The uploader is separate. Derive every chunk’s visibility and owner by joining its parent. Never authorize through metadata. Row consistency alone does not authorize access.
+- Deleting a user removes their personal document rows, associated chunks and usage rows. Deleting an organization removes its documents, chunks and usage. Before enabling real account deletion, define retention and object cleanup. Usage requires a user or a nonblank guest identifier. Only users can have organization usage.
+- The initial migration fixes the embedding shape at 768. Revision 0002 rejects conflicting ownership and incompatible legacy vectors before dropping redundant chunk fields. Revision 0003 protects admin succession and usage identity. Review invalid legacy rows with their owner before rerunning a blocked migration.
+- Deploy schema changes with a backup and a reviewed forward migration. Changing embedding spaces requires rebuilding embeddings and indexes. Recycle long-lived connections after replacing PostgreSQL types.
+
+## Optional managed-service audit
+
+Use a separate development project. Copy backend/.env.example to backend/.env only if no local file exists. Supply the matching Supabase URL and async PostgreSQL URL with a URL-encoded password, a Gemini API key and the private ragproject-documents bucket name. Set APP_ENV to development. Use the direct host or session pooler on port 5432. Supabase connections require SSL. Never commit .env or use backend secrets in the UI.
+
+From backend run `.venv/Scripts/python.exe -m scripts.audit_services`. This opt-in check uses a read-only database transaction for pgvector and bucket metadata, probes storage without authorization and checks both Gemini model metadata endpoints. It does not run migrations, upload a file, or send a prompt. It does not require a service-role key. The app itself requires an applied schema before health will pass on any other database.
+
+## Provider boundaries
+
+Default models are `gemini-3.6-flash` for generation and `gemini-embedding-001` for embeddings. Select a 768-value output explicitly at ingestion. Keep EXTERNAL_AI_DATA_TIER=free and ALLOW_ORG_DATA_ON_FREE_TIER=false for normal development. A billing tier is never sensitive-data approval.
+
+The privacy gate evaluates the model, purpose and all input classifications for each attempt. A free organization demo requires development or testing mode, explicit configuration and a test marker with only synthetic or non-confidential test inputs. Unknown inputs and unpaid fallback are denied. Sensitive data requires a paid policy, recorded approval and exact model, purpose and classification grants. No real-data grants are configured.
+
+Future embedding and generation adapters must check every attempt before dispatch, including retries, retrieved context, history and structured results. Complete contract, retention and disclosure reviews before handling real private data. Use synthetic fixtures until then.

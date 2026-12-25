@@ -71,6 +71,7 @@ class Organization(Base, TimestampMixin):
     )
     usage_records: Mapped[list[UsageRecord]] = relationship(
         "UsageRecord",
+        passive_deletes="all",
         back_populates="organization",
     )
 
