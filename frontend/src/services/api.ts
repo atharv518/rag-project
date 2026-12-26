@@ -1,23 +1,70 @@
-/**
- * Central API client.
- * Authentication headers and request retries will be added in Phase 2.
- */
+const base = (import.meta.env.VITE_API_URL?.trim() || '/api/v1').replace(/\/+$/, '')
 
-const rawBaseUrl = import.meta.env.VITE_API_URL as string | undefined
-const API_BASE_URL = (rawBaseUrl && rawBaseUrl.trim() ? rawBaseUrl.trim() : '/api/v1').replace(
-  /\/+$/,
-  '',
-)
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+  }
+}
 
-export const apiClient = {
-  baseURL: API_BASE_URL,
+export async function request<T>(path: string, data?: unknown): Promise<T> {
+  const post = data !== undefined
+  const response = await fetch(base + path, {
+    method: post ? 'POST' : 'GET',
+    credentials: 'include',
+    cache: 'no-store',
+    headers: post ? { 'Content-Type': 'application/json', 'X-Nova-Client': 'web' } : {},
+    body: post ? JSON.stringify(data) : undefined,
+  })
+  if (response.status === 204) return undefined as T
+  const body = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = response.status === 422 ? 'Check the email address and password requirements.'
+      : body?.error?.message || 'Could not connect to NovaKnowledge. Please try again.'
+    throw new ApiError(response.status, message)
+  }
+  return body as T
+}
 
-  async get<T>(path: string): Promise<T> {
-    const normalizedPath = path.startsWith('/') ? path : `/${path}`
-    const response = await fetch(`${API_BASE_URL}${normalizedPath}`)
-    if (!response.ok) {
-      throw new Error(`API error: ${response.status}`)
+export interface Profile {
+  id: string
+  email: string
+  full_name: string | null
+  created_at: string
+}
+
+export interface Quota {
+  remaining: number
+  limit: number
+  resets_at: string
+}
+
+const unauthorized = (e: unknown) => e instanceof ApiError && e.status === 401
+
+// Serialize refreshes across tabs. A second use of a rotated token revokes the login.
+export async function withSessionLock<T>(work: () => Promise<T>): Promise<T> {
+  if (!navigator.locks) return work()
+  return await navigator.locks.request('nova-session', work)
+}
+
+let restoring: Promise<Profile | null> | undefined
+export function restoreProfile() {
+  restoring ??= withSessionLock(async () => {
+    try {
+      return await request<Profile>('/users/me')
+    } catch (e) {
+      if (!unauthorized(e)) throw e
+      try {
+        await request('/auth/refresh', {})
+        return await request<Profile>('/users/me')
+      } catch (error) {
+        if (unauthorized(error)) return null
+        throw error
+      }
     }
-    return response.json() as Promise<T>
-  },
+  }).finally(() => { restoring = undefined })
+  return restoring
+}
+
+export function messageFor(error: unknown) {
+  return error instanceof ApiError ? error.message : 'Connection interrupted. Please try again.'
 }

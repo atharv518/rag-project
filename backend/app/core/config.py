@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -93,16 +93,19 @@ class Settings(BaseSettings):
     # JWT / Auth
     # ------------------------------------------------------------------ #
     JWT_SECRET_KEY: str = "insecure-dev-secret-key-change-in-production-min-32-chars"
-    JWT_ALGORITHM: str = "HS256"
-    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    # Preserve the existing environment names. Session cookies contain opaque tokens.
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=30, ge=1)
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = Field(default=7, ge=1)
+    AUTH_REQUESTS_PER_MINUTE: int = Field(default=20, ge=1)
+    PUBLIC_REQUESTS_PER_MINUTE: int = Field(default=60, ge=1)
+    PUBLIC_DAILY_BUDGET: int = Field(default=1000, ge=0)
 
     # ------------------------------------------------------------------ #
     # Application
     # ------------------------------------------------------------------ #
     APP_ENV: Literal["development", "testing", "staging", "production"] = "development"
     APP_DEBUG: bool = True
-    APP_CORS_ORIGINS: list[str] = ["http://localhost:5173"]
+    APP_CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     # ------------------------------------------------------------------ #
     # Logging

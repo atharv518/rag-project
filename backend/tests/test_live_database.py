@@ -1,9 +1,5 @@
 """Exercise real migrations only in a fresh database on the fixed loopback test service."""
 
-import asyncio
-import os
-import sys
-from pathlib import Path
 from uuid import uuid4
 
 import asyncpg
@@ -14,35 +10,9 @@ from app.db import session
 from app.db.models import Document, DocumentVisibility
 from app.db.session import create_async_db_engine
 
-ROOT = Path(__file__).resolve().parents[1]
-# Never accept a caller-supplied host, database name or DSN for destructive tests.
-SERVER = "nova_test:test_only@127.0.0.1:55432"
 TABLES = {"users", "organizations", "memberships", "documents", "document_chunks", "usage_records"}
+TABLES.update({"auth_sessions", "guest_sessions", "rate_buckets", "used_refresh_tokens"})
 ENUMS = {"document_status_enum", "document_visibility_enum", "membership_role_enum"}
-
-
-async def migrate(name, direction, revision, *, conflict=False):
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "alembic",
-        direction,
-        revision,
-        cwd=ROOT,
-        env={
-            **os.environ,
-            "DATABASE_URL": f"postgresql+asyncpg://{SERVER}/{name}",
-            "RAG_IGNORE_DOTENV": "1",
-            "APP_ENV": "testing",
-        },
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-    )
-    output, _ = await proc.communicate()
-    if conflict:
-        assert proc.returncode != 0 and b"Conflicting chunk scope" in output, output
-    else:
-        assert proc.returncode == 0, output.decode(errors="replace")
 
 
 async def verify_schema(db):
@@ -147,28 +117,13 @@ async def verify_identity_rules(db, user, org):
         )
 
 
-@pytest.mark.skipif(os.getenv("NOVA_LIVE_TESTS") != "1", reason="requires Compose test-db")
-async def test_live_round_trip(client, monkeypatch):
-    admin = await asyncpg.connect(f"postgresql://{SERVER}/nova_test", timeout=5)
-    name = "nova_audit_" + uuid4().hex
-    try:
-        identity = await admin.fetchrow("SELECT current_database(), current_user")
-        if tuple(identity) != ("nova_test", "nova_test"):
-            raise RuntimeError("Refusing unexpected test service")
-        await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
-        try:
-            await run_checks(name, client, monkeypatch)
-        finally:
-            await admin.execute(f'DROP DATABASE "{name}"')
-    finally:
-        await admin.close()
-
-
-async def run_checks(name, client, monkeypatch):
-    engine = create_async_db_engine(f"postgresql+asyncpg://{SERVER}/{name}")
+async def test_live_round_trip(client, monkeypatch, disposable_database, migrate_db, test_server):
+    name = disposable_database
+    migrate = migrate_db
+    engine = create_async_db_engine(f"postgresql+asyncpg://{test_server}/{name}")
     sessions = async_sessionmaker(engine)
     monkeypatch.setattr(session, "async_session_maker", sessions)
-    db = await asyncpg.connect(f"postgresql://{SERVER}/{name}")
+    db = await asyncpg.connect(f"postgresql://{test_server}/{name}")
     try:
         assert (await client.get("/api/v1/health")).status_code == 503
         await migrate(name, "upgrade", "head")

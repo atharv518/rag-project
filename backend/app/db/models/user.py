@@ -11,7 +11,7 @@ from __future__ import annotations
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, String
+from sqlalchemy import Boolean, Index, String, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -43,6 +43,7 @@ class User(Base, TimestampMixin):
         nullable=False,
         index=True,
     )
+    __table_args__ = (Index("uq_users_email_lower", func.lower(email), unique=True),)
     password_hash: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,

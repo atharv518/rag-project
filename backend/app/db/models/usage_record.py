@@ -61,6 +61,7 @@ class UsageRecord(Base):
         String(50),
         nullable=False,
     )
+    request_key: Mapped[str | None] = mapped_column(String(64), unique=True)
     tokens_used: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,

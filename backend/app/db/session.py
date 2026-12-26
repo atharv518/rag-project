@@ -100,7 +100,8 @@ async def check_db_connection() -> bool:
             dimension = await session.scalar(text(
                 "SELECT atttypmod FROM pg_attribute "
                 "WHERE attrelid = to_regclass('document_chunks') AND attname = 'embedding' "
-                "AND atttypid = to_regtype('vector') AND NOT attisdropped"
+                "AND atttypid = to_regtype('vector') AND NOT attisdropped "
+                "AND to_regclass('auth_sessions') IS NOT NULL"
             ))
             if dimension != settings.EMBEDDING_DIMENSIONS:
                 log.error("vector schema missing or incompatible")

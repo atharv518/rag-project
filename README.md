@@ -1,9 +1,8 @@
 # NovaKnowledge
 
-NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 1 provides a FastAPI service, a React scaffold, database migrations, provider policy checks and a repeatable local audit. Authentication, workspace authorization, document ingestion and chat are still planned.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 2 adds registration, personal sign-in, protected profiles and a limited public preview. Organization membership, ingestion and live AI chat are planned for later phases.
 
-- [Implementation and audit plan, revision 3](sources/NovaKnowledge_Implementation_Audit_Plan_v3.docx)
-- [Phase 1 verification record](sources/Phase_1_Audit.md)
+The local planning folder `sources/` contains the v3 roadmap and the Phase 1 and Phase 2 audit records. Git excludes these working documents.
 
 ## Start from a clean checkout
 
@@ -29,7 +28,29 @@ npm run build
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173). The screen displays NovaKnowledge and a workspace description. [Proxied health](http://localhost:5173/api/v1/health) should match the API. The default client base is `/api/v1`. Set VITE_API_URL only for a different backend. VITE variables are public.
+Open [localhost:5173](http://localhost:5173). Create a test account with an email address and a password of 8–128 characters, then sign in. Refresh the personal page and sign out. To try a public sample without registering, select **Continue as guest**. Examples are prewritten and never call an AI provider. [Proxied health](http://localhost:5173/api/v1/health) should match the API. Use the default `/api/v1` client base or a same-site VITE_API_URL. VITE variables are public.
+
+## Identity and guest access
+
+FastAPI owns credentials and sessions. Local Compose writes to PostgreSQL in the development volume. Supabase can host the same schema without a second identity in Supabase Auth. Use only synthetic accounts until deployment settings and email verification are reviewed.
+
+| Method and route under /api/v1 | Behavior |
+| --- | --- |
+| POST /auth/register | Send email, password and optionally full_name. A new address and a duplicate both receive 202. Registration never overwrites a password. |
+| POST /auth/login | Send email and password. Successful login sets two HttpOnly cookies and returns the profile. |
+| GET /users/me | Return the current active user or 401. No company ID is needed. |
+| POST /auth/refresh | Rotate both cookies, retaining the original absolute deadline. Reuse of a spent refresh token revokes that login. |
+| POST /auth/logout | Revoke the browser session and expire its cookies. |
+| POST /public/session | Initialize or restore a guest and report limit, remaining count and UTC reset time. |
+| POST /public/preview | Send topic (workspaces, sources or privacy) and a UUID request_id. Reuse the same ID on retry to avoid double charging. |
+
+All identity and public POST requests require the exact browser Origin in APP_CORS_ORIGINS and the header `X-Nova-Client: web`. The client uses credentialed fetch. The 16 KiB request limit also covers streamed bodies. Use HTTPS in staging and production. For local development keep the browser and Vite proxy on the same hostname.
+
+Passwords use Argon2id. Only digests of random access, refresh and guest tokens are stored server-side. The existing JWT-prefixed settings configure the access lifetime (30 minutes), absolute refresh lifetime (7 days) and network identifier secret. The cookies are opaque, with no JWT payload. Keep the secret stable across workers. Replace development defaults with a unique random secret before deployment.
+
+Authentication is limited to 20 requests per minute per action and network address. Public routes share 60 per minute. Guest samples consume a daily allowance of 10 per session and network and a shared budget of 1,000. Counts reset at midnight UTC. Visitors behind the same address share a limit. Configure trusted proxy addresses before deploying behind a reverse proxy. Do not trust arbitrary forwarded IP headers. See [environment settings](backend/.env.example).
+
+Migration 0004_identity adds a case-insensitive unique email index. Resolve duplicate addresses before upgrading existing databases. It enables row-level security on users, usage and the new identity tables. The API expects a server-side table owner. Browser-facing database roles must have no direct access to credentials. Review existing policies before a managed rollout. Rolling back the migration drops sessions and leaves RLS enabled on existing tables.
 
 Stop services from the root with `docker compose --profile dev down`. This retains development rows. Avoid volume removal unless you intend to discard them.
 

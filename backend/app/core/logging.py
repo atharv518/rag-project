@@ -24,6 +24,9 @@ if TYPE_CHECKING:
 
 _SENSITIVE_KEY_MARKERS = (
     "password",
+    "cookie",
+    "access_hash",
+    "refresh_hash",
     "secret",
     "token",
     "api_key",

@@ -7,10 +7,15 @@ Isolated from any local .env file so tests never touch production credentials.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import sys
 from collections.abc import AsyncGenerator
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
+from uuid import uuid4
 
+import asyncpg
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -53,3 +58,61 @@ def mock_db_unhealthy():
     with patch("app.api.v1.health.check_db_connection", new_callable=AsyncMock) as mock:
         mock.return_value = False
         yield mock
+
+
+ROOT = Path(__file__).resolve().parents[1]
+# Never accept a caller-supplied host, database name or DSN for destructive tests.
+SERVER = "nova_test:test_only@127.0.0.1:55432"
+
+
+async def migrate(name, direction, revision, *, conflict=False):
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "alembic",
+        direction,
+        revision,
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "DATABASE_URL": f"postgresql+asyncpg://{SERVER}/{name}",
+            "RAG_IGNORE_DOTENV": "1",
+            "APP_ENV": "testing",
+        },
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    output, _ = await proc.communicate()
+    if conflict:
+        assert proc.returncode != 0 and b"Conflicting chunk scope" in output, output
+    else:
+        assert proc.returncode == 0, output.decode(errors="replace")
+
+
+@pytest.fixture
+async def disposable_database():
+    if os.getenv("NOVA_LIVE_TESTS") != "1":
+        pytest.skip("requires Compose test-db")
+    admin = await asyncpg.connect(f"postgresql://{SERVER}/nova_test", timeout=5)
+    name = "nova_audit_" + uuid4().hex
+    try:
+        identity = await admin.fetchrow("SELECT current_database(), current_user")
+        if tuple(identity) != ("nova_test", "nova_test"):
+            raise RuntimeError("Refusing unexpected test service")
+        await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
+        try:
+            yield name
+        finally:
+            await admin.execute(f'DROP DATABASE "{name}"')
+    finally:
+        await admin.close()
+
+
+@pytest.fixture
+def migrate_db():
+    return migrate
+
+
+@pytest.fixture
+def test_server():
+    return SERVER

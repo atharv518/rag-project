@@ -132,7 +132,7 @@ def _error_response(
     request_id: str = getattr(request.state, "request_id", "")
     return JSONResponse(
         status_code=status_code,
-        headers={"X-Request-ID": request_id},
+        headers={"X-Request-ID": request_id, "Cache-Control": "no-store"},
         content={
             "error": {
                 "code": error_code,

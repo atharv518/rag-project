@@ -1,16 +1,27 @@
-/**
- * Root application component.
- * Routing and global providers will be added in later phases.
- */
-function App() {
-  return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-      <div className="text-center">
-        <h1 className="text-3xl font-bold text-gray-900">NovaKnowledge</h1>
-        <p className="mt-2 text-gray-500">Personal and organization knowledge workspaces</p>
-      </div>
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Landscape } from './components/Landscape'
+import { AuthProvider, useAuth } from './features/auth/AuthProvider'
+import { AccountForm } from './features/auth/AccountForm'
+import { Guest } from './pages/Guest'
+import { Personal } from './pages/Personal'
+
+function Screens() {
+  const { checking, user } = useAuth()
+  return <main>
+    <Landscape/>
+    <div className="content">
+      {checking ? <p role="status">Checking your session…</p> :
+        <Routes>
+          <Route path="/login" element={<AccountForm key="login"/>}/>
+          <Route path="/register" element={<AccountForm key="register" register/>}/>
+          <Route path="/personal" element={<Personal/>}/>
+          <Route path="/guest" element={<Guest/>}/>
+          <Route path="*" element={<Navigate to={user ? '/personal' : '/login'} replace/>}/>
+        </Routes>}
     </div>
-  )
+  </main>
 }
 
-export default App
+export default function App() {
+  return <BrowserRouter><AuthProvider><Screens/></AuthProvider></BrowserRouter>
+}
