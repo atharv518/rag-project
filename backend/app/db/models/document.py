@@ -11,7 +11,17 @@ import enum
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, CheckConstraint, Enum, ForeignKey, String, Text, event
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Enum,
+    ForeignKey,
+    String,
+    Text,
+    event,
+    false,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -43,6 +53,7 @@ class Document(Base, TimestampMixin):
 
     __tablename__ = "documents"
     __table_args__ = (
+        CheckConstraint("NOT admin_only OR visibility = 'organization'", name="ck_documents_audience"),
         CheckConstraint(
             "(visibility = 'public' AND owner_user_id IS NULL AND organization_id IS NULL) OR "
             "(visibility = 'personal' AND owner_user_id IS NOT NULL AND organization_id IS NULL) OR "
@@ -72,6 +83,7 @@ class Document(Base, TimestampMixin):
         String(255),
         nullable=False,
     )
+    admin_only: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
     storage_key: Mapped[str | None] = mapped_column(
         String(512),
         nullable=True,

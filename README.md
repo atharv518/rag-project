@@ -1,8 +1,8 @@
 # NovaKnowledge
 
-NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 2 adds registration, personal sign-in, protected profiles and a limited public preview. Organization membership, ingestion and live AI chat are planned for later phases.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 3 adds organization workspaces, invitations, role management and scoped evidence access. Document ingestion and live AI chat are planned for later phases.
 
-The local planning folder `sources/` contains the v3 roadmap and the Phase 1 and Phase 2 audit records. Git excludes these working documents.
+The local planning folder `sources/` contains the v3 roadmap and the phase audit records. Git excludes these working documents.
 
 ## Start from a clean checkout
 
@@ -29,6 +29,32 @@ npm run dev
 ```
 
 Open [localhost:5173](http://localhost:5173). Create a test account with an email address and a password of 8–128 characters, then sign in. Refresh the personal page and sign out. To try a public sample without registering, select **Continue as guest**. Examples are prewritten and never call an AI provider. [Proxied health](http://localhost:5173/api/v1/health) should match the API. Use the default `/api/v1` client base or a same-site VITE_API_URL. VITE variables are public.
+
+## Organization walkthrough
+
+1. Sign in and choose **Create company**. Enter a name and unique slug such as `nova-tech`. You become the first admin. The UUID in the workspace URL selects the company.
+2. Enter a teammate's email and role. Select **Create code** and share the code privately. It is visible once and valid for 48 hours. Revoke and reissue a lost code. There is no automated email delivery.
+3. In a different browser profile, register or sign in with the invited address and select **Join with code**. The recipient needs both the matching account and code. Use synthetic accounts until mailbox verification is available.
+4. Try switching between Personal, Public AI and the joined company. Create another organization to compare independent roles. Only admins manage invitations and members. Every company must keep an active admin.
+5. Remove the teammate, then revisit the saved URL in their session. Access must fail while their personal workspace remains available. Server checks run on each request. Open tabs refresh on return and every 30 seconds while visible.
+
+The optional browser smoke test at `frontend/tests/workspaces.cjs` uses Playwright with Chrome and creates synthetic rows in the local development database. Start Vite with `npm run dev -- --host 127.0.0.1 --strictPort` and run `node frontend/tests/workspaces.cjs` from the root with Playwright available to Node.
+
+### Workspace API
+
+All paths use `/api/v1`. Mutations require the same browser headers as authentication. The optional `X-Nova-Account` header rejects stale tabs if it differs from the current session user. It never grants access.
+
+| Path | Method and behavior |
+| --- | --- |
+| `/organizations` | GET joined companies and roles. POST a name and slug to create a company and admin atomically. |
+| `/invitations/accept` | POST a private code. The server supplies the company and role from the invitation. |
+| `/org/{org_id}` | GET current membership and workspace details. |
+| `/org/{org_id}/team` | GET members and pending invitations as an admin. |
+| `/org/{org_id}/invitations` | POST email and role as an admin. POST to `/invitations/{invite_id}/revoke` under the same company to revoke. |
+| `/org/{org_id}/members/{user_id}/role` | POST the new role. POST to the sibling `remove` action to remove the membership. |
+| `/personal` or `/org/{org_id}` with `/citations/{chunk_id}` or `/history` | GET a visible indexed passage or the last 20 visible citation opens by this user in this workspace. |
+
+Migration `0005_workspaces` adds invitations, audit events and a restricted document audience. Resolve restricted documents before rollback. Migration `0006_workspace_rls` enables row-level security on all workspace tables. It preserves protection on rollback. Review pre-existing grants and policies before any managed rollout. The FastAPI table owner still needs explicit authorization checks on every query.
 
 ## Identity and guest access
 
@@ -82,7 +108,7 @@ To check outage recovery, run the dev profile first. Stop only its database with
 
 FastAPI routes live under backend/app/api. Configuration, logging, error handling and provider decisions live under app/core. SQLAlchemy models and async sessions live under app/db. Typed responses live under app/schemas.
 
-- Users have distinct memberships per organization. A deferred database check prevents deleting or demoting the last admin. Promote the successor in the same transaction. Creation of the first membership belongs to Phase 3.
+- Users have distinct memberships per organization. A deferred database check prevents deleting or demoting the last admin. Promote a successor before changing the last admin. Each company is created with its first membership in one transaction.
 - Public documents have no owner or tenant, personal documents have one user owner, and organization documents have one tenant. The uploader is separate. Derive every chunk’s visibility and owner by joining its parent. Never authorize through metadata. Row consistency alone does not authorize access.
 - Deleting a user removes their personal document rows, associated chunks and usage rows. Deleting an organization removes its documents, chunks and usage. Before enabling real account deletion, define retention and object cleanup. Usage requires a user or a nonblank guest identifier. Only users can have organization usage.
 - The initial migration fixes the embedding shape at 768. Revision 0002 rejects conflicting ownership and incompatible legacy vectors before dropping redundant chunk fields. Revision 0003 protects admin succession and usage identity. Review invalid legacy rows with their owner before rerunning a blocked migration.

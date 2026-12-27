@@ -4,43 +4,15 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-import pytest
-from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.api.deps import get_db
 from app.api.v1.identity import cookie
 from app.core.config import Settings
 from app.db.models import AuthSession, Membership, UsageRecord, User
-from app.db.session import create_async_db_engine
-from app.main import create_app
 
 ORIGIN = "http://localhost:5173"
 HEADERS = {"Origin": ORIGIN, "X-Nova-Client": "web"}
 CREDS = {"email": "Ada@example.com", "password": "testOnly"}
-
-
-@pytest.fixture
-async def api(disposable_database, test_server, migrate_db):
-    await migrate_db(disposable_database, "upgrade", "head")
-    engine = create_async_db_engine(f"postgresql+asyncpg://{test_server}/{disposable_database}")
-    sessions = async_sessionmaker(engine, expire_on_commit=False)
-    config = Settings(GUEST_QUERY_QUOTA=3, AUTH_REQUESTS_PER_MINUTE=100)
-    app = create_app(config)
-
-    async def database():
-        async with sessions() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = database
-    try:
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://test/api/v1/", headers=HEADERS
-        ) as client:
-            yield client, sessions, config
-    finally:
-        await engine.dispose()
 
 
 async def test_browser_guards(client):

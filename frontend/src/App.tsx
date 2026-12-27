@@ -1,12 +1,14 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Landscape } from './components/Landscape'
 import { AuthProvider, useAuth } from './features/auth/AuthProvider'
 import { AccountForm } from './features/auth/AccountForm'
 import { Guest } from './pages/Guest'
-import { Personal } from './pages/Personal'
+import { Workspace } from './pages/Workspace'
 
 function Screens() {
-  const { checking, user } = useAuth()
+  const { checking, user, error, reload } = useAuth()
+  const { pathname } = useLocation()
+  if (!checking && user) return <Workspace key={user.id + pathname} user={user} path={pathname}/>
   return <main>
     <Landscape/>
     <div className="content">
@@ -14,7 +16,8 @@ function Screens() {
         <Routes>
           <Route path="/login" element={<AccountForm key="login"/>}/>
           <Route path="/register" element={<AccountForm key="register" register/>}/>
-          <Route path="/personal" element={<Personal/>}/>
+          <Route path="/personal" element={error ? <section><h1>Workspace unavailable</h1><p role="alert">{error}</p>
+            <button className="action" onClick={reload}>Try again</button></section> : <Navigate to="/login" replace/>}/>
           <Route path="/guest" element={<Guest/>}/>
           <Route path="*" element={<Navigate to={user ? '/personal' : '/login'} replace/>}/>
         </Routes>}

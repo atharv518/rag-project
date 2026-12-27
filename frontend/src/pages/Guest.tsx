@@ -17,16 +17,23 @@ export function Guest() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const retry = useRef<{topic:string; request_id:string}>()
-  const started = useRef(false)
+  const active = useRef<AbortController>()
   async function open() {
     setBusy(true)
     setError('')
-    try { setQuota(await request<Quota>('/public/session', {})) }
-    catch (e) { setError(messageFor(e)) }
-    finally { setBusy(false) }
+    const signal = active.current?.signal
+    try {
+      const next = await request<Quota>('/public/session', {}, signal)
+      if (!signal?.aborted) setQuota(next)
+    }
+    catch (e) { if (!signal?.aborted) setError(messageFor(e)) }
+    finally { if (!signal?.aborted) setBusy(false) }
   }
   useEffect(() => {
-    if (!started.current) { started.current = true; void open() }
+    const controller = new AbortController()
+    active.current = controller
+    queueMicrotask(() => { if (!controller.signal.aborted) void open() })
+    return () => controller.abort()
   }, [])
 
   useEffect(() => {
@@ -41,18 +48,21 @@ export function Guest() {
   }, [quota])
 
   async function ask(topic: keyof typeof topics) {
+    const signal = active.current?.signal
     setBusy(true)
     setError('')
     try {
       if (retry.current?.topic !== topic) retry.current = { topic, request_id: crypto.randomUUID() }
-      const response = await request<Quota & {answer:string}>('/public/preview', retry.current)
+      const response = await request<Quota & {answer:string}>('/public/preview', retry.current, signal)
+      if (signal?.aborted) return
       retry.current = undefined
       setQuota(response)
       setResult({ question: topics[topic], answer: response.answer })
     } catch (e) {
+      if (signal?.aborted) return
       if (e instanceof ApiError && [401, 429].includes(e.status)) await open()
       setError(messageFor(e))
-    } finally { setBusy(false) }
+    } finally { if (!signal?.aborted) setBusy(false) }
   }
 
   return <section>

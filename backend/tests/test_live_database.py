@@ -12,12 +12,17 @@ from app.db.session import create_async_db_engine
 
 TABLES = {"users", "organizations", "memberships", "documents", "document_chunks", "usage_records"}
 TABLES.update({"auth_sessions", "guest_sessions", "rate_buckets", "used_refresh_tokens"})
+TABLES.update({"workspace_events", "invitations"})
 ENUMS = {"document_status_enum", "document_visibility_enum", "membership_role_enum"}
 
 
 async def verify_schema(db):
     tables = await db.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public'")
     assert {r[0] for r in tables} == TABLES | {"alembic_version"}
+    protected = await db.fetch(
+        "SELECT tablename FROM pg_tables WHERE schemaname='public' AND rowsecurity"
+    )
+    assert TABLES <= {r[0] for r in protected}
     enums = await db.fetch("SELECT typname FROM pg_type WHERE typtype='e'")
     assert ENUMS <= {r[0] for r in enums}
     assert await db.fetchval("SELECT extversion FROM pg_extension WHERE extname='vector'")

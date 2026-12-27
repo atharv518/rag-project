@@ -13,6 +13,7 @@ from app.db.models.membership import Membership, MembershipRole
 from app.db.models.organization import Organization
 from app.db.models.usage_record import UsageRecord
 from app.db.models.user import User
+from app.db.models.workspace import Invitation, WorkspaceEvent
 
 __all__ = [
     "AuthSession",
@@ -22,6 +23,7 @@ __all__ = [
     "DocumentStatus",
     "DocumentVisibility",
     "GuestSession",
+    "Invitation",
     "Membership",
     "MembershipRole",
     "Organization",
@@ -30,4 +32,5 @@ __all__ = [
     "UsageRecord",
     "UsedRefresh",
     "User",
+    "WorkspaceEvent",
 ]

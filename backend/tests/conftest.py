@@ -116,3 +116,33 @@ def migrate_db():
 @pytest.fixture
 def test_server():
     return SERVER
+
+
+@pytest.fixture
+async def api(disposable_database, test_server, migrate_db):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.api.deps import get_db
+    from app.core.config import Settings
+    from app.db.session import create_async_db_engine
+    from app.main import create_app
+
+    headers = {"Origin": "http://localhost:5173", "X-Nova-Client": "web"}
+    await migrate_db(disposable_database, "upgrade", "head")
+    engine = create_async_db_engine(f"postgresql+asyncpg://{test_server}/{disposable_database}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    config = Settings(GUEST_QUERY_QUOTA=3, AUTH_REQUESTS_PER_MINUTE=100)
+    app = create_app(config)
+
+    async def database():
+        async with sessions() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = database
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test/api/v1/", headers=headers
+        ) as client:
+            yield client, sessions, config
+    finally:
+        await engine.dispose()
