@@ -5,6 +5,7 @@ import { Arrow } from '../components/Arrow'
 import { useAuth } from '../features/auth/AuthProvider'
 import { ApiError, messageFor, request, type Profile } from '../services/api'
 import { Guest } from './Guest'
+import { Documents } from './Documents'
 import { Personal } from './Personal'
 import { Organization, type Company, type Team } from './Organization'
 import './workspace.css'
@@ -137,6 +138,7 @@ export function Workspace({ user, path }: {user: Profile; path: string}) {
       {failure && <div role="alert">{failure} <button onClick={retry}>Try again</button>
         {org && <Link to="/personal">Return to personal</Link>}</div>}
       {path === '/personal' && <Personal user={user}/>}
+      {path === '/personal' && <Documents path={path} account={user.id} busy={busy} submit={submit}/>}
       {path === '/guest' && <Guest/>}
       {org && !failure && (selection?.company
         ? <Organization company={selection.company} team={selection.team} user={user} busy={busy} submit={submit}/>

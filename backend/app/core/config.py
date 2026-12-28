@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     # Storage
     # ------------------------------------------------------------------ #
     STORAGE_BACKEND: Literal["local", "supabase"] = "local"
+    LOCAL_STORAGE_PATH: Path = _BACKEND_DIR / ".documents"
     STORAGE_BUCKET_DOCUMENTS: str = "ragproject-documents"
     STORAGE_SIGNED_URL_EXPIRY_SECONDS: int = 900
 
@@ -80,8 +81,9 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------ #
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     EMBEDDING_DIMENSIONS: int = SCHEMA_EMBEDDING_DIMENSIONS
-    EMBEDDING_PROVIDER: str = "gemini"
-    EMBEDDING_REQUEST_TIMEOUT_SECONDS: int = 20
+    EMBEDDING_PROVIDER: Literal["local", "gemini"] = "gemini"
+    EMBEDDING_REQUEST_TIMEOUT_SECONDS: int = Field(default=20, gt=0)
+    SYNTHETIC_FILE_DIGESTS: set[str] = set()
 
     # ------------------------------------------------------------------ #
     # Privacy Gate & AI Provider Data Governance
@@ -117,7 +119,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------ #
     MAX_UPLOAD_SIZE_MB: int = 20
     MAX_INGESTION_CONCURRENCY: int = 3
-    INGESTION_TIMEOUT_SECONDS: int = 300
+    INGESTION_TIMEOUT_SECONDS: int = Field(default=300, gt=0)
 
     # ------------------------------------------------------------------ #
     # Chunking

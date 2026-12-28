@@ -37,4 +37,5 @@ dist/
 
 # Local reference documents & audit notes
 sources/
+.documents/
 

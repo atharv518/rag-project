@@ -6,5 +6,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app app
 COPY alembic alembic
 COPY alembic.ini .
+RUN mkdir /srv/.documents && chown 10001 /srv/.documents
 USER 10001
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

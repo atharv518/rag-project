@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import { Arrow } from '../components/Arrow'
 import type { Profile } from '../services/api'
 
 export function Personal({user}: {user: Profile}) {
@@ -11,7 +10,6 @@ export function Personal({user}: {user: Profile}) {
       <dt>Email address</dt><dd>{user.email}</dd>
       <dt>Member since</dt><dd>{new Date(user.created_at).toLocaleDateString(undefined, { dateStyle: 'long' })}</dd>
     </dl>
-    <p className="detail">Document uploads and chat are coming later. You can explore sample questions in the public preview.</p>
-    <Link className="action" to="/guest">Open public preview <Arrow/></Link>
+    <Link to="/guest">Open public preview</Link>
   </section>
 }

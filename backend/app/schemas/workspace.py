@@ -63,3 +63,6 @@ class Citation(BaseModel):
     name: str
     page_number: int | None
     content: str
+    version: int
+    section: str | None
+    chunk_index: int | None

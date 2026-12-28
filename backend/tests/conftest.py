@@ -119,7 +119,7 @@ def test_server():
 
 
 @pytest.fixture
-async def api(disposable_database, test_server, migrate_db):
+async def api(disposable_database, test_server, migrate_db, tmp_path, monkeypatch):
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from app.api.deps import get_db
@@ -131,8 +131,11 @@ async def api(disposable_database, test_server, migrate_db):
     await migrate_db(disposable_database, "upgrade", "head")
     engine = create_async_db_engine(f"postgresql+asyncpg://{test_server}/{disposable_database}")
     sessions = async_sessionmaker(engine, expire_on_commit=False)
-    config = Settings(GUEST_QUERY_QUOTA=3, AUTH_REQUESTS_PER_MINUTE=100)
+    config = Settings(GUEST_QUERY_QUOTA=3, AUTH_REQUESTS_PER_MINUTE=100,
+                      LOCAL_STORAGE_PATH=tmp_path, STORAGE_BACKEND="local", EMBEDDING_PROVIDER="local")
     app = create_app(config)
+    app.state.ingestion.sessions = sessions
+    monkeypatch.setattr("app.db.session.async_session_maker", sessions)
 
     async def database():
         async with sessions() as db:

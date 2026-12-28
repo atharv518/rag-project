@@ -1,6 +1,6 @@
 # NovaKnowledge
 
-NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 3 adds organization workspaces, invitations, role management and scoped evidence access. Document ingestion and live AI chat are planned for later phases.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 4 adds private document ingestion, scoped file management and searchable passages to personal and organization workspaces. Live AI chat is planned for Phase 5.
 
 The local planning folder `sources/` contains the v3 roadmap and the phase audit records. Git excludes these working documents.
 
@@ -29,6 +29,26 @@ npm run dev
 ```
 
 Open [localhost:5173](http://localhost:5173). Create a test account with an email address and a password of 8–128 characters, then sign in. Refresh the personal page and sign out. To try a public sample without registering, select **Continue as guest**. Examples are prewritten and never call an AI provider. [Proxied health](http://localhost:5173/api/v1/health) should match the API. Use the default `/api/v1` client base or a same-site VITE_API_URL. VITE variables are public.
+
+## Document walkthrough
+
+Sign in and upload a synthetic PDF with selectable text, DOCX, UTF-8 TXT or Markdown file in Personal. Watch the status change to indexed and check the passage count. Replace the file, check the version and delete it. In a company, admins can choose **Admins only** (the default) or **All members**. Check visibility from a second account. Company members can list permitted documents. Only admins manage them. Personal files belong to the signed-in user.
+
+The API uses either `/api/v1/personal/documents` or `/api/v1/org/{org_id}/documents`. All POSTs require the browser headers described below. File requests use a raw body, matching Content-Type and percent-encoded UTF-8 `X-File-Name`. The default upload cap is 20 MiB. Other browser mutations retain their 16 KiB limit.
+
+| Method and suffix | Result |
+| --- | --- |
+| GET collection | Lists authorized files, active versions, audiences, processing state, passage counts and any replacement state. |
+| POST collection | Uploads a new file. Company uploads accept `X-Audience` set to `admins` or `members`. Returns 202 with a document ID. |
+| POST `/{id}/replace` | Queues a new source with the same audience. A successful transaction replaces all passages, increments the version and retires old citation IDs. |
+| POST `/{id}/retry` | Retries a failed source. Concurrent attempts return 409 while a job is active. A scan with no text needs a replacement with selectable text. |
+| POST `/{id}/delete` | Removes the document and its vectors atomically. Private object cleanup runs in the background. |
+
+Migration `0007_ingestion` adds a protected source table. Run Alembic to head before starting the API. Keep the database and private storage together when moving or backing up development data. The dev profile stores opaque objects in the `documents` volume. Standalone local storage defaults to `backend/.documents`. Legacy rows with unmanaged object keys require a verified storage mapping before replacement or deletion. Rollback requires an empty source table.
+
+Validation quarantines each bounded upload in memory while a separate parser process checks it. Rejected inputs are discarded. The checks cover signatures, active content and archive limits. Use synthetic files only. PDF pages retain their numbers. DOCX, TXT and Markdown have no fixed pagination. Offsets count characters within normalized page text or the whole unpaginated text. Headings and page boundaries split passages before the approximate 512-token windows with 100-token overlap. Limits include 500 PDF pages, 8 million extracted characters and 2,048 passages per file.
+
+Each API process runs up to MAX_INGESTION_CONCURRENCY workers (default 3) and accepts the same number of simultaneous uploads. Jobs are recorded in PostgreSQL. On restart, workers claim pending jobs and reclaim expired processing leases after INGESTION_TIMEOUT_SECONDS plus 10 seconds. The previous index stays available through failed replacements. Detached sources are removed asynchronously. Interrupted upload reservations expire after five minutes. Check detached `document_sources` rows for `CLEANUP_FAILED` if deletion is delayed. Restore access to the original bucket or volume and the worker retries every minute.
 
 ## Organization walkthrough
 
@@ -122,8 +142,10 @@ From backend run `.venv/Scripts/python.exe -m scripts.audit_services`. This opt-
 
 ## Provider boundaries
 
-Default models are `gemini-3.6-flash` for generation and `gemini-embedding-001` for embeddings. Select a 768-value output explicitly at ingestion. Keep EXTERNAL_AI_DATA_TIER=free and ALLOW_ORG_DATA_ON_FREE_TIER=false for normal development. A billing tier is never sensitive-data approval.
+The offline Compose profile selects EMBEDDING_PROVIDER=local for deterministic 768-dimensional token hashing (`local-token-hash-v1`). This development and test option measures lexical overlap. Keep a single embedding space per deployment and rebuild indexes before changing models.
+
+The Gemini adapter requests 768 values from `gemini-embedding-001`. Private uploads default to sensitive classifications. In development and testing only, the server can recognize approved synthetic fixtures by an exact file SHA-256 in SYNTHETIC_FILE_DIGESTS (a JSON array). Free organization tests also require ALLOW_ORG_DATA_ON_FREE_TIER=true. Keep that setting false for normal development. Supabase storage requires a private bucket, an HTTPS project URL and a server-only service role key. Storage and embedding settings are independent.
 
 The privacy gate evaluates the model, purpose and all input classifications for each attempt. A free organization demo requires development or testing mode, explicit configuration and a test marker with only synthetic or non-confidential test inputs. Unknown inputs and unpaid fallback are denied. Sensitive data requires a paid policy, recorded approval and exact model, purpose and classification grants. No real-data grants are configured.
 
-Future embedding and generation adapters must check every attempt before dispatch, including retries, retrieved context, history and structured results. Complete contract, retention and disclosure reviews before handling real private data. Use synthetic fixtures until then.
+The embedding adapter checks every dispatch, including retries. Apply these checks to future generation requests, retrieved context, history and structured results. Complete contract, retention and disclosure reviews before handling real private data. Use synthetic fixtures until then.

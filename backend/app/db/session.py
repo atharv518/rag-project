@@ -102,9 +102,9 @@ async def check_db_connection() -> bool:
                 "WHERE attrelid = to_regclass('document_chunks') AND attname = 'embedding' "
                 "AND atttypid = to_regtype('vector') AND NOT attisdropped "
                 "AND to_regclass('auth_sessions') IS NOT NULL"
-                " AND 6 = (SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
+                " AND 7 = (SELECT count(*) FROM pg_tables WHERE schemaname = 'public' "
                 "AND tablename IN ('memberships','organizations','invitations',"
-                "'workspace_events','documents','document_chunks') AND rowsecurity)"
+                "'workspace_events','documents','document_chunks','document_sources') AND rowsecurity)"
             ))
             if dimension != settings.EMBEDDING_DIMENSIONS:
                 log.error("vector schema missing or incompatible")

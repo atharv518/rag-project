@@ -35,17 +35,19 @@ class BodyTooLarge(AppError):
 class BrowserRoute(APIRoute):
     """Reject untrusted browser mutations and bound JSON before parsing."""
 
+    stream_upload = False
+
     def get_route_handler(self):
         handler = super().get_route_handler()
 
         async def guarded(request: Request) -> Response:
             config = get_app_settings(request)
-            if request.method == "POST":
-                if (
-                    request.headers.get("origin") not in config.APP_CORS_ORIGINS
-                    or request.headers.get("x-nova-client") != "web"
-                ):
-                    raise AuthorizationError("Untrusted browser request.")
+            if request.method == "POST" and (
+                request.headers.get("origin") not in config.APP_CORS_ORIGINS
+                or request.headers.get("x-nova-client") != "web"
+            ):
+                raise AuthorizationError("Untrusted browser request.")
+            if request.method == "POST" and not self.stream_upload:
                 data = bytearray()
                 async for chunk in request.stream():
                     if len(data) + len(chunk) > 16384:

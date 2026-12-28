@@ -12,7 +12,7 @@ from app.db.session import create_async_db_engine
 
 TABLES = {"users", "organizations", "memberships", "documents", "document_chunks", "usage_records"}
 TABLES.update({"auth_sessions", "guest_sessions", "rate_buckets", "used_refresh_tokens"})
-TABLES.update({"workspace_events", "invitations"})
+TABLES.update({"workspace_events", "invitations", "document_sources"})
 ENUMS = {"document_status_enum", "document_visibility_enum", "membership_role_enum"}
 
 

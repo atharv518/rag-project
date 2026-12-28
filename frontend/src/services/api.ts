@@ -6,6 +6,10 @@ export class ApiError extends Error {
   }
 }
 
+export class Upload {
+  constructor(readonly file: File, readonly audience?: string) {}
+}
+
 export async function request<T>(path: string, data?: unknown, signal?: AbortSignal, account?: string): Promise<T> {
   const post = data !== undefined
   const response = await fetch(base + path, {
@@ -14,15 +18,20 @@ export async function request<T>(path: string, data?: unknown, signal?: AbortSig
     credentials: 'include',
     cache: 'no-store',
     headers: {
-      ...(post ? { 'Content-Type': 'application/json', 'X-Nova-Client': 'web' } : {}),
+      ...(post ? { 'X-Nova-Client': 'web' } : {}),
+      ...(data instanceof Upload ? {
+        'Content-Type': data.file.type || 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(data.file.name),
+        ...(data.audience ? { 'X-Audience': data.audience } : {}),
+      } : post ? { 'Content-Type': 'application/json' } : {}),
       ...(account ? { 'X-Nova-Account': account } : {}),
     },
-    body: post ? JSON.stringify(data) : undefined,
+    body: data instanceof Upload ? data.file : post ? JSON.stringify(data) : undefined,
   })
   if (response.status === 204) return undefined as T
   const body = await response.json().catch(() => null)
   if (!response.ok) {
-    const message = response.status === 422 ? (path.startsWith('/auth/') ? 'Check the email address and password requirements.' : 'Check the information you entered.')
+    const message = response.status === 422 && !(data instanceof Upload) ? (path.startsWith('/auth/') ? 'Check the email address and password requirements.' : 'Check the information you entered.')
       : body?.error?.message || 'Could not connect to NovaKnowledge. Please try again.'
     throw new ApiError(response.status, message)
   }

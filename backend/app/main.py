@@ -8,6 +8,7 @@ tracking, structured error handling, and versioned API routing.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -22,6 +23,7 @@ from app.core.config import Settings, settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import get_logger, setup_logging
 from app.db.session import check_db_connection
+from app.services.ingestion import Ingestion
 
 log = get_logger(__name__)
 
@@ -32,7 +34,9 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
-        request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        request_id = request.headers.get("X-Request-ID", "")
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", request_id):
+            request_id = str(uuid.uuid4())
         request.state.request_id = request_id
 
         structlog.contextvars.clear_contextvars()
@@ -60,7 +64,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     await check_db_connection()
 
-    yield
+    async with app.state.ingestion.running():
+        yield
 
     log.info("application_shutdown")
 
@@ -79,6 +84,7 @@ def create_app(app_settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = active_settings
+    application.state.ingestion = Ingestion(active_settings)
 
     # 1. CORS Middleware
     application.add_middleware(

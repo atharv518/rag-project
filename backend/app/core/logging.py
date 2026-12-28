@@ -114,6 +114,10 @@ def setup_logging(settings: Settings) -> None:
     root_logger.addHandler(handler)
     root_logger.setLevel(log_level)
 
+    # Library diagnostics can contain object URLs or fragments from invalid PDFs.
+    for name in ("httpx", "httpcore", "pypdf"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+
     if not is_development:
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 

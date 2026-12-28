@@ -34,10 +34,28 @@ async function create(page, name) {
   return page.url()
 }
 
+async function upload(page, name, text, audience) {
+  const panel = page.locator('.documents')
+  await panel.locator('input[type=file]').setInputFiles({
+    name, mimeType: 'text/plain', buffer: Buffer.from(text),
+  })
+  if (audience) await panel.locator('select').selectOption(audience)
+  await panel.locator('button.action').click()
+  await panel.locator('.document-row').filter({hasText:name}).filter({hasText:'indexed'}).waitFor()
+}
+
 async function test(browser) {
   const a = await account(browser, 'admin')
   const b = await account(browser, 'teammate')
+  await upload(a, 'Personal.txt', 'Synthetic personal example')
+  await a.locator('.documents').getByText('Replace', {exact:true}).click()
+  await upload(a, 'Revised.txt', 'Updated synthetic personal example')
+  await a.locator('.document-row', {hasText:'v2'}).waitFor()
+  await a.locator('.documents .danger').click()
+  await a.locator('.document-row').waitFor({state:'detached'})
   const first = await create(a, 'NovaTech')
+  await upload(a, 'Internal.txt', 'Synthetic admin example', 'admins')
+  await upload(a, 'Shared.txt', 'Synthetic team example', 'members')
   const second = await create(b, 'FinEdge')
   await a.fill('.invite input', email('teammate'))
   await a.click('.invite button')
@@ -48,6 +66,10 @@ async function test(browser) {
   await b.locator('.badge', {hasText:'employee'}).waitFor()
   assert.equal(b.url(), first)
   assert.equal(await b.locator('.invite').count(), 0)
+  await b.locator('.document-row', {hasText:'Shared.txt'}).waitFor()
+  assert.equal(await b.locator('.document-row').count(), 1)
+  assert.equal(await b.locator('.documents form, .documents button').count(), 0)
+  console.log('PASS personal upload, replace, delete, organization audience and member controls')
   await a.reload()
   await a.locator('h2', {hasText:'Members (2)'}).waitFor()
   assert.equal(await a.locator('.notice code').count(), 0)

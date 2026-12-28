@@ -17,6 +17,7 @@ from sqlalchemy import (
     CheckConstraint,
     Enum,
     ForeignKey,
+    Integer,
     String,
     Text,
     event,
@@ -84,6 +85,9 @@ class Document(Base, TimestampMixin):
         nullable=False,
     )
     admin_only: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, server_default="1")
+    embedding_model: Mapped[str | None] = mapped_column(String(100))
+    chunk_count: Mapped[int] = mapped_column(Integer, server_default="0")
     storage_key: Mapped[str | None] = mapped_column(
         String(512),
         nullable=True,

@@ -30,12 +30,19 @@ def visible(scope: Scope):
             DocumentChunk.id,
             DocumentChunk.document_id,
             Document.name,
+            Document.version,
+            DocumentChunk.section,
+            DocumentChunk.chunk_index,
             DocumentChunk.page_number,
             DocumentChunk.content,
         )
         .join(Document, Document.id == DocumentChunk.document_id)
         .where(Document.status == "indexed")
     )
+    return scoped(query, scope)
+
+
+def scoped(query, scope: Scope):
     if isinstance(scope, PersonalScope) and isinstance(scope.user_id, UUID):
         return query.where(
             Document.visibility == "personal", Document.owner_user_id == scope.user_id
