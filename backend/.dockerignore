@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!scripts/prepare_embeddings.py
 !app/
 !app/**
 !alembic/

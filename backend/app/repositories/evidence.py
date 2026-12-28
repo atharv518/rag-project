@@ -1,9 +1,9 @@
-"""All private chunk reads share the same parent, identity and live membership constraints."""
+"""Chunk reads share parent status, version, audience and workspace constraints."""
 
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import or_, select
+from sqlalchemy import String, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Document, DocumentChunk, Membership, WorkspaceEvent
@@ -21,10 +21,16 @@ class CompanyScope:
     organization_id: UUID
 
 
+@dataclass(frozen=True)
+class PublicScope:
+    guest_id: UUID
+
+
 Scope = PersonalScope | CompanyScope
+ChatScope = Scope | PublicScope
 
 
-def visible(scope: Scope):
+def visible(scope: ChatScope):
     query = (
         select(
             DocumentChunk.id,
@@ -38,11 +44,19 @@ def visible(scope: Scope):
         )
         .join(Document, Document.id == DocumentChunk.document_id)
         .where(Document.status == "indexed")
+        .where(
+            or_(
+                DocumentChunk.chunk_metadata["version"].astext.is_(None),
+                DocumentChunk.chunk_metadata["version"].astext == Document.version.cast(String),
+            )
+        )
     )
     return scoped(query, scope)
 
 
-def scoped(query, scope: Scope):
+def scoped(query, scope: ChatScope):
+    if isinstance(scope, PublicScope) and isinstance(scope.guest_id, UUID):
+        return query.where(Document.visibility == "public")
     if isinstance(scope, PersonalScope) and isinstance(scope.user_id, UUID):
         return query.where(
             Document.visibility == "personal", Document.owner_user_id == scope.user_id
@@ -58,10 +72,10 @@ def scoped(query, scope: Scope):
             Membership.user_id == scope.user_id,
             or_(~Document.admin_only, Membership.role == "admin"),
         )
-    raise ValueError("Explicit private workspace required")
+    raise ValueError("Explicit workspace required")
 
 
-async def citation(db: AsyncSession, scope: Scope, chunk_id: UUID) -> Citation | None:
+async def citation(db: AsyncSession, scope: ChatScope, chunk_id: UUID) -> Citation | None:
     row = (await db.execute(visible(scope).where(DocumentChunk.id == chunk_id))).mappings().first()
     return Citation(**row) if row else None
 

@@ -120,4 +120,5 @@ async function main() {
   const browser = await chromium.launch({channel:'chrome',headless:true})
   try { await test(browser) } finally { await browser.close() }
 }
-main().catch(e => { console.error(e); process.exitCode = 1 })
+module.exports = { account, create, upload, email, url }
+if (require.main === module) main().catch(e => { console.error(e); process.exitCode = 1 })

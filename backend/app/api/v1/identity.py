@@ -54,7 +54,14 @@ class BrowserRoute(APIRoute):
                         raise BodyTooLarge("Request exceeds 16 KiB.")
                     data.extend(chunk)
 
+                original_receive = request.receive
+                replayed = False
+
                 async def receive():
+                    nonlocal replayed
+                    if replayed:
+                        return await original_receive()
+                    replayed = True
                     return {"type": "http.request", "body": bytes(data), "more_body": False}
 
                 request = Request(request.scope, receive)

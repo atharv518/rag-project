@@ -4,6 +4,8 @@ import asyncio
 import hashlib
 import math
 import re
+from functools import lru_cache
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -20,6 +22,8 @@ class Embedder(Protocol):
     model: str
 
     async def embed(self, chunks: list[Passage]) -> list[list[float]]: ...
+
+    async def query(self, question: str) -> list[float]: ...
 
 
 def normalized(values: list) -> list[float]:
@@ -45,6 +49,35 @@ class LocalEmbedder:
     async def embed(self, chunks: list[Passage]) -> list[list[float]]:
         return await asyncio.to_thread(lambda: [self.vector(c.content) for c in chunks])
 
+    async def query(self, question: str) -> list[float]:
+        return self.vector(question)
+
+
+@lru_cache(maxsize=1)
+def semantic_model():
+    from model2vec import StaticModel
+
+    path = Path(__file__).resolve().parents[2] / ".models" / "potion-base-8M"
+    if not path.is_dir():
+        raise RuntimeError("Run scripts/prepare_embeddings.py first.")
+    return StaticModel.from_pretrained(str(path))
+
+
+class SemanticEmbedder:
+    model = "potion-base-8M-bf8b056"
+
+    @staticmethod
+    def encode(texts: list[str]) -> list[list[float]]:
+        # Zero padding preserves cosine distance in the existing pgvector column.
+        vectors = semantic_model().encode(texts, max_length=None).tolist()
+        return [normalized(v + [0.0] * (DIMENSIONS - 256)) for v in vectors]
+
+    async def embed(self, chunks: list[Passage]) -> list[list[float]]:
+        return await asyncio.to_thread(self.encode, [c.content for c in chunks])
+
+    async def query(self, question: str) -> list[float]:
+        return (await asyncio.to_thread(self.encode, [question]))[0]
+
 
 class GeminiEmbedder:
     def __init__(self, config: Settings, org: UUID | None, synthetic: bool):
@@ -58,6 +91,12 @@ class GeminiEmbedder:
         )
 
     async def embed(self, chunks: list[Passage]) -> list[list[float]]:
+        return await self.dispatch([chunk.content for chunk in chunks], "RETRIEVAL_DOCUMENT")
+
+    async def query(self, question: str) -> list[float]:
+        return (await self.dispatch([question], "RETRIEVAL_QUERY"))[0]
+
+    async def dispatch(self, texts: list[str], task: str) -> list[list[float]]:
         label = (
             DataClassification.ORGANIZATION_CONFIDENTIAL
             if self.org
@@ -69,7 +108,7 @@ class GeminiEmbedder:
         async with httpx.AsyncClient(
             timeout=self.config.EMBEDDING_REQUEST_TIMEOUT_SECONDS
         ) as client:
-            for chunk in chunks:
+            for text in texts:
                 self.gate.evaluate_dispatch(
                     data_classification=label,
                     organization_id=self.org,
@@ -84,8 +123,8 @@ class GeminiEmbedder:
                     f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:embedContent",
                     headers={"x-goog-api-key": self.config.GEMINI_API_KEY},
                     json={
-                        "content": {"parts": [{"text": chunk.content}]},
-                        "taskType": "RETRIEVAL_DOCUMENT",
+                        "content": {"parts": [{"text": text}]},
+                        "taskType": task,
                         "outputDimensionality": DIMENSIONS,
                     },
                 )
@@ -94,10 +133,13 @@ class GeminiEmbedder:
         return vectors
 
 
-def provider(config: Settings, org: UUID | None, digest: str) -> Embedder:
+def provider(config: Settings, org: UUID | None, digest: str, *, question=False) -> Embedder:
     demo = config.APP_ENV in {"development", "testing"}
     if config.EMBEDDING_PROVIDER == "local" and demo:
         return LocalEmbedder()
+    if config.EMBEDDING_PROVIDER == "potion":
+        return SemanticEmbedder()
     if config.EMBEDDING_PROVIDER == "gemini":
-        return GeminiEmbedder(config, org, demo and digest in config.SYNTHETIC_FILE_DIGESTS)
+        approved = config.SYNTHETIC_QUESTION_DIGESTS if question else config.SYNTHETIC_FILE_DIGESTS
+        return GeminiEmbedder(config, org, demo and digest in approved)
     raise PrivacyPolicyViolationError("Unsupported embedding provider.")

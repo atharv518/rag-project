@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import type { Profile } from '../services/api'
 import type { Submit } from './Workspace'
 import { Documents } from './Documents'
+import { Chat } from './Chat'
 
 type Role = 'admin' | 'manager' | 'employee'
 export interface Company { id: string; name: string; slug: string; role: Role }
@@ -94,6 +95,7 @@ export function Organization({company, team, user, busy, submit}: {
       <span className="badge">{company.role}</span>
       <span>Company ID <code>{company.id}</code></span>
     </div>
+    <Chat key={'chat-' + company.role} path={'/org/' + company.id} account={user.id} refresh={busy}/>
     <Documents key={company.role} role={company.role} path={'/org/' + company.id}
       account={user.id} busy={busy} submit={submit}/>
     {company.role === 'admin' && team ?

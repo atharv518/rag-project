@@ -10,6 +10,6 @@ export function Personal({user}: {user: Profile}) {
       <dt>Email address</dt><dd>{user.email}</dd>
       <dt>Member since</dt><dd>{new Date(user.created_at).toLocaleDateString(undefined, { dateStyle: 'long' })}</dd>
     </dl>
-    <Link to="/guest">Open public preview</Link>
+    <Link to="/guest">Open public chat</Link>
   </section>
 }

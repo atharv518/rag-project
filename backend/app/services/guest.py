@@ -97,13 +97,19 @@ async def open_guest(
 async def preview(
     db: AsyncSession, config: Settings, network: str, token: str, form: PreviewRequest
 ) -> PreviewAnswer:
+    current = await charge(db, config, network, token, form.request_id, f"preview.{form.topic}")
+    return PreviewAnswer(**current.model_dump(), answer=SAMPLES[form.topic])
+
+
+async def charge(
+    db: AsyncSession, config: Settings, network: str, token: str, request_id, request_type: str
+) -> GuestStatus:
     # Serialize retries for this guest. Atomic upserts also cover separate guests
     # sharing the network and the global daily budget. Roll back all on failure.
     guest = await db.get(GuestSession, digest(token), with_for_update=True)
     if not guest or guest.expires_at <= datetime.now(UTC):
         raise AuthenticationError("Reopen the preview to start a guest session.")
-    request_key = digest(f"{guest.id}:{form.request_id}")
-    request_type = f"preview.{form.topic}"
+    request_key = digest(f"{guest.id}:{request_id}")
     previous = await db.scalar(select(UsageRecord).where(UsageRecord.request_key == request_key))
     if previous and previous.request_type != request_type:
         raise ConflictError("Request ID already used for another question.")
@@ -121,4 +127,4 @@ async def preview(
         )
     current = await status(db, config, guest, network)
     await db.commit()
-    return PreviewAnswer(**current.model_dump(), answer=SAMPLES[form.topic])
+    return current

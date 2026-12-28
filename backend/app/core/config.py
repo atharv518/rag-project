@@ -73,7 +73,10 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------ #
     GEMINI_API_KEY: str = ""
     GEMINI_LLM_MODEL: str = "gemini-3.6-flash"
-    LLM_REQUEST_TIMEOUT_SECONDS: int = 30
+    CHAT_PROVIDER: Literal["extractive", "gemini"] = "extractive"
+    LLM_REQUEST_TIMEOUT_SECONDS: int = Field(default=30, gt=0)
+    SYNTHETIC_QUESTION_DIGESTS: set[str] = set()
+    CHAT_MIN_SIMILARITY: float = Field(default=0.44, ge=0, le=1)
     LLM_MAX_RETRIES: int = 3
 
     # ------------------------------------------------------------------ #
@@ -81,7 +84,7 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------------ #
     GEMINI_EMBEDDING_MODEL: str = "gemini-embedding-001"
     EMBEDDING_DIMENSIONS: int = SCHEMA_EMBEDDING_DIMENSIONS
-    EMBEDDING_PROVIDER: Literal["local", "gemini"] = "gemini"
+    EMBEDDING_PROVIDER: Literal["local", "potion", "gemini"] = "gemini"
     EMBEDDING_REQUEST_TIMEOUT_SECONDS: int = Field(default=20, gt=0)
     SYNTHETIC_FILE_DIGESTS: set[str] = set()
 

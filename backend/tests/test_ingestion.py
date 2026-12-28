@@ -250,7 +250,7 @@ async def test_large_upload_and_delete_during_work(api):
     c, sessions, config = api
     await account(c, "responsive")
     queue = Ingestion(config, sessions)
-    existing = await submit(c)
+    existing = await submit(c, b"The workshop starts at noon.")
     await queue.step()
     citation = "personal/citations/" + str((await chunks(sessions, existing))[0].id)
     assert (await c.post("public/session")).status_code == 200
@@ -270,10 +270,15 @@ async def test_large_upload_and_delete_during_work(api):
         c.get("health"),
         c.get(citation),
         c.post("public/preview", json={"topic": "sources", "request_id": str(uuid4())}),
+        c.post(
+            "personal/chat",
+            json={"question": "When does the workshop start?", "request_id": str(uuid4())},
+        ),
     )
     elapsed = monotonic() - start
     print(f"4.5 MB concurrent probes {elapsed:.3f}s")
-    assert [r.status_code for r in responses] == [200, 200, 200]
+    assert [r.status_code for r in responses] == [200, 200, 200, 200]
+    assert "event: done" in responses[3].text and "noon" in responses[3].text
     assert elapsed < 3 and not task.done()
     assert (await c.post(f"{PATH}/{large}/delete")).status_code == 204
     await task

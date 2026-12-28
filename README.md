@@ -1,6 +1,6 @@
 # NovaKnowledge
 
-NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 4 adds private document ingestion, scoped file management and searchable passages to personal and organization workspaces. Live AI chat is planned for Phase 5.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 5 adds streamed questions and answers with citations, workspace history and an offline semantic benchmark. The demo uses local embeddings and returns a passage from an authorized document or asks for more detail.
 
 The local planning folder `sources/` contains the v3 roadmap and the phase audit records. Git excludes these working documents.
 
@@ -12,7 +12,7 @@ Use Docker Desktop with Linux containers or Docker Engine with Compose v2 or new
 docker compose --profile dev up --build -d --wait
 ```
 
-Compose waits for PostgreSQL, runs Alembic to head, then starts FastAPI. It uses PostgreSQL 16 with pgvector 1.0.0 and a Python 3.12 image. The Compose credentials are exclusively for local containers. The database has no published host port. The backend build excludes local environment files.
+The first image build downloads about 31 MB of pinned model files and verifies their SHA-256 values. Compose waits for PostgreSQL, runs Alembic to head, seeds the public guide once and starts FastAPI. It uses PostgreSQL 16 with pgvector 1.0.0 and a Python 3.12 image. The Compose credentials are exclusively for local containers. The database has no published host port. The backend build excludes local environment files.
 
 - [Health](http://127.0.0.1:8000/api/v1/health) returns HTTP 200 when the database and expected vector column are ready. Network failures, missing tables or incompatible dimensions yield 503.
 - [Swagger](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) are available with debug enabled. Each response carries an X-Request-ID.
@@ -28,7 +28,34 @@ npm run build
 npm run dev
 ```
 
-Open [localhost:5173](http://localhost:5173). Create a test account with an email address and a password of 8–128 characters, then sign in. Refresh the personal page and sign out. To try a public sample without registering, select **Continue as guest**. Examples are prewritten and never call an AI provider. [Proxied health](http://localhost:5173/api/v1/health) should match the API. Use the default `/api/v1` client base or a same-site VITE_API_URL. VITE variables are public.
+Open [localhost:5173](http://localhost:5173). Create a test account with an email address and a password of 8–128 characters, then sign in. To try public chat without registering, select **Continue as guest**. [Proxied health](http://localhost:5173/api/v1/health) should match the API. Use the default `/api/v1` client base or a same-site VITE_API_URL. VITE variables are public.
+
+## Cited chat
+
+1. Ask “What is a citation?” in Public AI. Open the guide link to see the highlighted sentence. Public chat and the original preview endpoint share the guest session and quota.
+2. In Personal, upload a Markdown file containing a heading and the sentence “The planning workshop starts at noon.” Once indexed, ask “When does the planning workshop start?” Open the source to check the section and version.
+3. In two different companies upload different leave policies with the same filename. Ask “How many days of annual leave do I get?” in each. Use **History** to open a prior conversation. Each question should stand alone. History groups messages for reading and stays out of model prompts.
+4. Replace or delete the source and reopen history. An unavailable exchange hides both messages and all links. Removed memberships lose company history. Switching workspaces aborts the current browser stream. History refreshes on return and every 15 seconds while visible.
+
+The workspace prefixes under `/api/v1` are `/public`, `/personal` and `/org/{org_id}`. Initialize public access with POST `/public/session`. POST `/chat` under a prefix with a `question` of 1–1,500 characters, a UUID `request_id` and optionally a previous `conversation_id` from that workspace. Reuse the same request ID and body after interruption. Authenticated and guest POSTs use the browser headers below. Guest quota is reserved before retrieval.
+
+The response uses server-sent events with JSON payloads. `start` includes any guest quota, `delta` carries verified answer text and `done` carries the saved turn and references. A terminal `error` distinguishes indexing, access and provider failures. GET `/conversations` returns the latest 100 turns. GET `/citations/{chunk_id}` rechecks current source access. The earlier `/history` endpoint lists citation opens. Migration `0008_chat` enables row-level security on chat turns. Downgrading it discards conversations.
+
+### Reproduce the Phase 5 evaluation
+
+With the test database and Python environment below, run these commands from `backend`. The model preparation step needs network access once. The benchmark runs locally.
+
+```powershell
+.venv/Scripts/python.exe scripts/prepare_embeddings.py
+$env:NOVA_LIVE_TESTS = '1'
+$env:NOVA_BENCHMARK = '1'
+.venv/Scripts/python.exe -m pytest -q -s tests/test_benchmark.py
+Remove-Item Env:NOVA_BENCHMARK, Env:NOVA_LIVE_TESTS
+```
+
+The versioned fixtures define 52 questions and resolve expected chunks by workspace and section. Use NOVA_CALIBRATE=1 to exclude every fifth case during calibration. Latency measures the in-process HTTP path through retrieval, first answer event and completion. The target is at least 90% recall@5, zero forbidden results, and p95 under two seconds for first text and five seconds for completion.
+
+The Playwright walkthrough uses the same local development setup as `frontend/tests/workspaces.cjs`. Run `node frontend/tests/chat.cjs` from the root. To save the switching demo, install the Playwright FFmpeg helper and set NOVA_RECORD=1. The recording goes to `sources/Phase_5_Demo.webm`. The walkthrough creates synthetic accounts, files and companies in the development volume.
 
 ## Document walkthrough
 
@@ -142,10 +169,10 @@ From backend run `.venv/Scripts/python.exe -m scripts.audit_services`. This opt-
 
 ## Provider boundaries
 
-The offline Compose profile selects EMBEDDING_PROVIDER=local for deterministic 768-dimensional token hashing (`local-token-hash-v1`). This development and test option measures lexical overlap. Keep a single embedding space per deployment and rebuild indexes before changing models.
+Compose uses EMBEDDING_PROVIDER=potion and CHAT_PROVIDER=extractive. Model2Vec encodes text with [Potion Base 8M](https://huggingface.co/minishlab/potion-base-8M/tree/bf8b056651a2c21b8d2565580b8569da283cab23). Zero padding preserves cosine distance in the 768-dimensional column. Exact search materializes authorized current rows first and retains up to five matches above CHAT_MIN_SIMILARITY (default 0.44). Existing Phase 4 token-hash rows use their own query vector and cutoff of 0.20. Replace older files to move them to the new model. The local answer selector quotes one matching sentence. Weak or ambiguous evidence can yield a refusal.
 
 The Gemini adapter requests 768 values from `gemini-embedding-001`. Private uploads default to sensitive classifications. In development and testing only, the server can recognize approved synthetic fixtures by an exact file SHA-256 in SYNTHETIC_FILE_DIGESTS (a JSON array). Free organization tests also require ALLOW_ORG_DATA_ON_FREE_TIER=true. Keep that setting false for normal development. Supabase storage requires a private bucket, an HTTPS project URL and a server-only service role key. Storage and embedding settings are independent.
 
 The privacy gate evaluates the model, purpose and all input classifications for each attempt. A free organization demo requires development or testing mode, explicit configuration and a test marker with only synthetic or non-confidential test inputs. Unknown inputs and unpaid fallback are denied. Sensitive data requires a paid policy, recorded approval and exact model, purpose and classification grants. No real-data grants are configured.
 
-The embedding adapter checks every dispatch, including retries. Apply these checks to future generation requests, retrieved context, history and structured results. Complete contract, retention and disclosure reviews before handling real private data. Use synthetic fixtures until then.
+Optional CHAT_PROVIDER=gemini selects a source sentence with the approved generation model. Only keys from the supplied evidence are accepted. Both Gemini adapters require explicit synthetic question approval in SYNTHETIC_QUESTION_DIGESTS, a JSON array of SHA-256 hashes of trimmed UTF-8 questions. Private context requires separate file approval. Each external attempt checks the privacy gate. Complete contract, retention and disclosure reviews before handling real private data. Use synthetic fixtures until then.
