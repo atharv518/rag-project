@@ -135,7 +135,7 @@ From the repository root in PowerShell, use Python 3.12 or newer. The tests igno
 docker compose --profile test up -d --wait
 Set-Location backend
 python -m venv .venv
-.venv/Scripts/python.exe -m pip install -r requirements.txt ruff
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
 .venv/Scripts/ruff.exe check app alembic tests scripts
 .venv/Scripts/python.exe -m compileall -q app alembic tests scripts
 $env:NOVA_LIVE_TESTS = '1'

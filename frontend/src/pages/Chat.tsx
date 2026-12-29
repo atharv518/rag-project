@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, messageFor, request, type Quota } from '../services/api'
 import { streamChat, type Question, type Reference, type Turn } from '../services/chat'
-import { useAuth } from '../features/auth/AuthProvider'
+import { useAuth } from '../features/auth/useAuth'
 import './chat.css'
 
 type Passage = Reference & {content: string}

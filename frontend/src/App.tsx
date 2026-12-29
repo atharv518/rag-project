@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Landscape } from './components/Landscape'
-import { AuthProvider, useAuth } from './features/auth/AuthProvider'
+import { AuthProvider } from './features/auth/AuthProvider'
+import { useAuth } from './features/auth/useAuth'
 import { AccountForm } from './features/auth/AccountForm'
 import { Guest } from './pages/Guest'
 import { Workspace } from './pages/Workspace'

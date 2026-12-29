@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { Arrow } from '../../components/Arrow'
 import { messageFor, request } from '../../services/api'
-import { useAuth } from './AuthProvider'
+import { useAuth } from './useAuth'
 
 export function AccountForm({ register = false }: { register?: boolean }) {
   const { user, login } = useAuth()

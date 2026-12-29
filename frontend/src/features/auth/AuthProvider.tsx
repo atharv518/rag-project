@@ -1,16 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { messageFor, request, restoreProfile, withSessionLock, type Profile } from '../../services/api'
-
-interface Identity {
-  user: Profile | null
-  checking: boolean
-  error: string
-  reload: () => void
-  login: (email: string, password: string) => Promise<void>
-  logout: () => Promise<void>
-}
-
-const Context = createContext<Identity | null>(null)
+import { AuthContext } from './useAuth'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Profile | null>(null)
@@ -70,11 +60,5 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     channel.current?.postMessage('changed')
   }
 
-  return <Context.Provider value={{ user, checking, error, reload, login, logout }}>{children}</Context.Provider>
-}
-
-export function useAuth() {
-  const auth = useContext(Context)
-  if (!auth) throw new Error('AuthProvider is required')
-  return auth
+  return <AuthContext.Provider value={{ user, checking, error, reload, login, logout }}>{children}</AuthContext.Provider>
 }

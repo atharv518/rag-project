@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Arrow } from '../components/Arrow'
-import { useAuth } from '../features/auth/AuthProvider'
+import { useAuth } from '../features/auth/useAuth'
 import { messageFor, request, type Quota } from '../services/api'
 import { Chat } from './Chat'
 
