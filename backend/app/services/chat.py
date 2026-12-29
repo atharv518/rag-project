@@ -87,7 +87,17 @@ async def retrieve(db: AsyncSession, scope: ChatScope, config: Settings, questio
         minimum = (
             0.20 if isinstance(current, embeddings.LocalEmbedder) else config.CHAT_MIN_SIMILARITY
         )
-        matches = await repository.rank(db, scope, current.model, vector, minimum)
+        if (
+            config.HYBRID_SEARCH
+            and config.CHAT_PROVIDER == "extractive"
+            and isinstance(current, embeddings.SemanticEmbedder)
+            and len(models) == 1
+        ):
+            matches = await repository.hybrid(
+                db, scope, current.model, vector, minimum, question, 0.25
+            )
+        else:
+            matches = await repository.rank(db, scope, current.model, vector, minimum)
         results.extend(answers.Evidence(*row) for row in matches)
     await db.commit()
     if not results and any(state != "indexed" for state, _ in states):
@@ -95,6 +105,8 @@ async def retrieve(db: AsyncSession, scope: ChatScope, config: Settings, questio
             "Some documents are processing or failed. Check their indexing status.",
             error_code="INDEX_UNAVAILABLE",
         )
+    if len(models) == 1:
+        return results[:5]
     return sorted(results, key=lambda e: e.similarity, reverse=True)[:5]
 
 

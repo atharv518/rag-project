@@ -11,6 +11,7 @@
     "test:e2e:workspaces": "node tests/workspaces.cjs",
     "test:e2e:chat": "node tests/chat.cjs",
     "test:e2e:admin": "node tests/admin.cjs",
+    "test:e2e:evaluation": "node tests/evaluation.cjs",
     "preview": "vite preview"
   },
   "dependencies": {

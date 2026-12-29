@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from datetime import timedelta
+from datetime import date, timedelta
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -82,6 +82,11 @@ async def submit(
     audience: str,
     doc_id: UUID | None,
     expected_source: str | None = None,
+    *,
+    effective_date: date | None = None,
+    connector: str | None = None,
+    origin: str | None = None,
+    expected_version: int | None = None,
 ):
     try:
         await extract(data, kind, check=True)
@@ -89,6 +94,7 @@ async def submit(
         raise AppValidationError("File validation timed out.") from None
     # Until linked, this reservation is an orphan. Crash recovery will reclaim it.
     source = Source(
+        effective_date=effective_date,
         actor_id=scope.user_id,
         name=name,
         size=len(data),
@@ -113,6 +119,12 @@ async def submit(
     fields = await audience_fields(db, scope, audience, bool(doc_id)) if org else {}
     if doc_id:
         doc, candidate = await managed(db, scope, doc_id)
+        if (
+            doc.connector != connector
+            or doc.origin != origin
+            or (expected_version is not None and expected_version != doc.version)
+        ):
+            raise ConflictError("Source changed. Refresh the connected document.")
         if expected_source and (doc.storage_key != expected_source or candidate):
             raise ConflictError("Source changed during re-indexing.")
         if candidate:
@@ -125,7 +137,15 @@ async def submit(
             doc.name, doc.file_type, doc.file_size_bytes = name, kind, len(data)
             doc.status, doc.error_message = "pending", None
     else:
+        if connector and await db.scalar(
+            select(Document.id).where(
+                Document.organization_id == org, Document.connector == connector
+            )
+        ):
+            raise ConflictError("Another sync already created this document.")
         doc = Document(
+            connector=connector,
+            origin=origin,
             name=name,
             file_type=kind,
             file_size_bytes=len(data),
@@ -148,7 +168,7 @@ async def submit(
         raise ConflictError("Upload reservation expired.")
     source.document_id = doc.id
     source.available_at = func.now()
-    action = "document.replace" if doc_id else "document.upload"
+    action = "connector.sync" if connector else "document.replace" if doc_id else "document.upload"
     workspace.event(db, actor.id, org, "document.reindex" if expected_source else action, doc.id)
     await db.commit()
     return doc.id
@@ -157,6 +177,8 @@ async def submit(
 async def reindex(db, config, scope, access, request_id, doc_id):
     doc, candidate = await managed(db, scope, doc_id)
     source = await db.scalar(select(Source).where(Source.document_id == doc_id, Source.active))
+    if doc.connector:
+        raise ConflictError("Sync the connected document instead.")
     if candidate or not source or doc.storage_key != source.id.hex:
         raise ConflictError("Re-index requires an indexed file with no pending replacement.")
     await db.commit()
@@ -178,11 +200,14 @@ async def reindex(db, config, scope, access, request_id, doc_id):
         "admins",
         doc_id,
         source.id.hex,
+        effective_date=source.effective_date,
     )
 
 
 async def retry(db: AsyncSession, scope: Scope, doc_id: UUID, request_id: str):
     doc, source = await managed(db, scope, doc_id)
+    if doc.connector:
+        raise ConflictError("Sync again to recheck source access.")
     if not source or source.state != "failed":
         raise ConflictError("Only failed jobs can be retried.")
     source.state, source.failure, source.lease = "pending", None, None

@@ -1,8 +1,9 @@
 """Filter before ranking. Resolve references again for every history read."""
 
+import re
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import ChatTurn, Document, DocumentChunk, Source
@@ -54,9 +55,9 @@ async def index_states(db: AsyncSession, scope: ChatScope):
     return (await db.execute(query)).all()
 
 
-async def rank(db: AsyncSession, scope: ChatScope, model: str, vector: list[float], minimum: float):
+def eligible_chunks(scope: ChatScope, model: str):
     # Materialization prevents global ANN pruning from starving a small tenant.
-    eligible = (
+    return (
         visible(scope)
         .add_columns(DocumentChunk.embedding, Source.digest)
         .outerjoin(Source, (Source.document_id == Document.id) & Source.active)
@@ -64,11 +65,73 @@ async def rank(db: AsyncSession, scope: ChatScope, model: str, vector: list[floa
         .cte("eligible")
         .prefix_with("MATERIALIZED")
     )
+
+
+async def rank(
+    db: AsyncSession,
+    scope: ChatScope,
+    model: str,
+    vector: list[float],
+    minimum: float,
+    *,
+    limit: int = 5,
+):
+    eligible = eligible_chunks(scope, model)
     score = (1 - eligible.c.embedding.cosine_distance(vector)).label("similarity")
     query = (
         select(*(eligible.c[name] for name in Citation.model_fields), eligible.c.digest, score)
         .where(score >= minimum)
         .order_by(score.desc(), eligible.c.id)
+        .limit(limit)
+    )
+    return [
+        (Citation.model_validate(row, from_attributes=True), row.digest, row.similarity)
+        for row in await db.execute(query)
+    ]
+
+
+async def hybrid(
+    db,
+    scope: ChatScope,
+    model: str,
+    vector: list[float],
+    minimum: float,
+    question: str,
+    keyword_weight: float,
+):
+    """Both top lists use one access-filtered snapshot."""
+    eligible = eligible_chunks(scope, model)
+    similarity = (1 - eligible.c.embedding.cosine_distance(vector)).label("similarity")
+    words = re.findall(r"[a-z0-9]+", question.lower())[:64]
+    query = func.to_tsquery("english", " | ".join(words))
+    document = func.to_tsvector("english", eligible.c.content)
+
+    def branch(score, condition, weight):
+        order = (score.desc(), eligible.c.id)
+        position = func.row_number().over(order_by=order)
+        return (
+            select(eligible.c.id, (weight / (60.0 + position)).label("points"))
+            .where(condition)
+            .order_by(*order)
+            .limit(20)
+        )
+
+    lexical = branch(func.ts_rank_cd(document, query), document.op("@@")(query), keyword_weight)
+    ranked = lexical
+    if keyword_weight < 1:
+        semantic = branch(similarity, similarity >= minimum, 1 - keyword_weight)
+        ranked = semantic.union_all(lexical)
+    # Reciprocal rank fusion. Return each passage once, preserving cosine for generation.
+    results = ranked.subquery()
+    scores = (
+        select(results.c.id, func.sum(results.c.points).label("score"))
+        .group_by(results.c.id)
+        .subquery()
+    )
+    query = (
+        select(*(eligible.c[name] for name in Citation.model_fields), eligible.c.digest, similarity)
+        .join(scores, eligible.c.id == scores.c.id)
+        .order_by(scores.c.score.desc(), similarity.desc(), eligible.c.id)
         .limit(5)
     )
     return [

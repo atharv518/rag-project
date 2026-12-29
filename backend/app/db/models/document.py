@@ -20,6 +20,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     event,
     false,
 )
@@ -56,6 +57,12 @@ class Document(Base, TimestampMixin):
 
     __tablename__ = "documents"
     __table_args__ = (
+        UniqueConstraint("organization_id", "connector", name="uq_company_connector"),
+        CheckConstraint(
+            "(connector IS NULL AND origin IS NULL) OR "
+            "(connector IS NOT NULL AND origin IS NOT NULL AND visibility = 'organization')",
+            name="ck_connector_origin",
+        ),
         CheckConstraint(
             "num_nonnulls(department, grant_id, reader_role) = 0 OR "
             "(admin_only AND num_nonnulls(department, grant_id, reader_role) = 1)",
@@ -99,6 +106,8 @@ class Document(Base, TimestampMixin):
     grant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     reader_role: Mapped[str | None] = mapped_column(String(16))
     version: Mapped[int] = mapped_column(Integer, server_default="1")
+    connector: Mapped[str | None] = mapped_column(String(64))
+    origin: Mapped[str | None] = mapped_column(String(1024))
     embedding_model: Mapped[str | None] = mapped_column(String(100))
     chunk_count: Mapped[int] = mapped_column(Integer, server_default="0")
     storage_key: Mapped[str | None] = mapped_column(

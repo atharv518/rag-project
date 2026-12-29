@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retrieval evaluation · NovaKnowledge</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f7f3;color:#18382f;font:15px/1.5 system-ui,sans-serif}
+main{margin:auto;max-width:1340px;padding:clamp(16px,4vw,54px)}
+header,form,.cards{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between;border-bottom:1px solid #cbd9cf;padding-bottom:14px}
+h1{font:normal clamp(36px,5vw,60px)/1.1 Georgia,serif;letter-spacing:-.04em;margin:32px 0 12px}
+p{max-width:88ch;margin:8px 0;color:#486058}
+label,header,small,th{font-size:13px;font-weight:600}
+form{margin:24px 0}
+select{display:block;padding:8px 24px 8px 10px;font:inherit;border:1px solid #aabbae;color:inherit;background:white;border-radius:6px}
+.cards>div,.scroll,details{background:white;border:1px solid #d7e1da;border-radius:10px}
+.cards>div{padding:14px 20px;flex:1 1 170px}
+.cards b{font-size:29px;font-weight:550;letter-spacing:-.035em;display:block}
+.scroll{overflow:auto;margin:20px 0 10px}
+table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:14px;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:11px 12px;border-bottom:1px solid #e2ebe5}
+th{background:#173e32;color:white}
+tr>*:first-child{text-align:left;position:sticky;left:0}
+td{background:white}
+tr.active td{background:#daf3e3;font-weight:600}
+tr:hover td{background:#edf5ef}
+td:nth-child(2){background-image:linear-gradient(90deg,#c4e5d5 var(--rate), transparent var(--rate))}
+details{padding:14px 18px;margin:22px 0}
+summary{cursor:pointer;font-weight:600}
+code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<header><strong>NovaKnowledge</strong><span id="stamp"></span></header>
+<h1>Retrieval evaluation</h1>
+<p>How often did each search method find the right evidence and answer correctly? Each run used the same synthetic documents, identities and questions. The green row shows the local default.</p>
+<form>
+<label>Workspace<select id="actor"><option value="">All identities</option><option value="nova">NovaTech admin</option><option value="employee">NovaTech employee</option><option value="edge">FinEdge employee</option><option value="personal">Personal</option><option value="public">Public guest</option></select></label>
+<label>Question type<select id="kind"><option value="">All types</option></select></label>
+<label>Sample<select id="split"><option value="">All cases</option><option value="true">Held out</option><option value="false">Development</option></select></label>
+<button type="reset">Reset</button>
+</form>
+<div id="cards" class="cards" aria-live="polite"></div>
+<div class="scroll" tabindex="0" role="region" aria-label="Results by method">
+<table>
+<thead><tr><th>Search method</th><th>Correct</th><th>Recall</th><th>Precision</th><th>Safe refusals</th><th>Over-refused</th><th>Supported</th><th>Search</th><th>First text</th><th>Complete</th><th>Tokens in / out</th></tr></thead>
+<tbody id="results"></tbody>
+</table>
+</div>
+<small>Times in milliseconds, median / p95. Token counts are totals for this selection. A dash means the selection has no eligible cases.</small>
+<p id="failures"></p>
+<details open><summary>Failure review</summary>
+<p>Q57 and Q58 ask about laptop replacement and remote work using different vocabulary. The default search missed both and the assistant declined to answer. Q59 and Q60 test facts buried in a long manual. Adding full-text search recovered both facts.</p>
+</details>
+<details><summary>Scoring and environment</summary>
+<p>Correct counts relevant answers with the expected fact and a citation to the labeled passage. Safe refusals count requests that should be declined. Over-refused counts answerable requests that were declined. Supported counts citations verified through the current access-controlled source endpoint.</p>
+<p>Recall averages the fraction of known relevant chunks retrieved per answerable question. Precision divides hits by K, counting empty positions as misses. K is five except in the top-three experiment. The column reports each method at its own K. Every fifth case is held out.</p>
+<p>The suite checks retrieved IDs, model inputs, quoted answers, conversations and citations. All completed runs had zero forbidden passages, missing citations and failed requests. Local inference incurred $0 in provider fees. Tokenizer counts approximate question plus context and answer lengths.</p>
+<p>PostgreSQL 16 and pgvector 1.0.0, exact cosine ranking after access filters. The baseline uses potion-base-8M-bf8b056, 512 tokens with 100 overlap and a 0.44 threshold. Hybrid weights refer to the English lexical branch. The hash variant uses local-token-hash-v1. Generation is extractive throughout.</p>
+<p>Corpus fingerprint <code id="fingerprint"></code></p>
+</details>
+</main>
+<script src="./evaluation-data.js"></script>
+<script>
+const {date,corpus,labels,runs} = window.evaluation
+const byId = id => document.getElementById(id)
+byId('stamp').textContent = 'Benchmark v2 · ' + date + ' UTC'
+byId('fingerprint').textContent = corpus
+const names = {semantic:'Semantic baseline',hybrid25:'Hybrid 25%',keyword:'Keyword',hybrid75:'Hybrid 75%',rerank:'Local reranking',spelling:'Spelling',expansion:'Expansion',top3:'Top 3',threshold:'Threshold 0.58',size:'256 tokens',overlap:'No overlap',hash:'Token hash'}
+for (const name of [...new Set(labels.map(l=>l[2]))].sort()) byId('kind').add(new Option(name,name))
+const ratio = (a,b) => b ? a+' / '+b : '—'
+const pct = (a,b) => b ? (100*a/b).toFixed(1)+'%' : '—'
+function render() {
+  const indexes = labels.flatMap((label,i) => ['actor','kind','split'].every((id,j) =>
+    !byId(id).value || byId(id).value === String(label[j+1])) ? [i] : [])
+  byId('results').replaceChildren()
+  byId('cards').replaceChildren()
+  for (const [method,run] of Object.entries(runs)) {
+    const data = indexes.map(i=>run.rows[i])
+    const yes = data.filter(r=>r[0]), no = data.filter(r=>!r[0])
+    const sum = (rows,fn) => rows.reduce((a,r)=>a+Number(fn(r)),0)
+    const timing = col => {
+      const a = data.map(r=>r[col]).sort((a,b)=>a-b)
+      return a.length ? [.5,.95].map(q=>a[Math.ceil(q*a.length)-1].toFixed(1)).join(' / ') : '—'
+    }
+    const correct = sum(yes,r=>r[2]), supported = sum(data,r=>r[4])
+    const safe = ratio(sum(no,r=>r[2]),no.length)
+    const recall = pct(sum(yes,r=>r[1]/r[0]),yes.length)
+    const row = byId('results').insertRow()
+    const metrics = [names[method],ratio(correct,yes.length),recall,pct(sum(yes,r=>r[1]),yes.length*run.k),
+      safe,ratio(sum(yes,r=>r[3]),yes.length),ratio(supported,supported),timing(7),timing(8),timing(9),
+      sum(data,r=>r[5])+' / '+sum(data,r=>r[6])]
+    metrics.forEach(value=>row.insertCell().textContent=value)
+    row.style.setProperty('--rate',pct(correct,yes.length||1))
+    if (method==='hybrid25') {
+      row.className='active'
+      for (const [title,value] of [['Cases',data.length],['Correct answers',metrics[1]],['Recall at 5',recall],['Safe refusals',safe]]) {
+        const card = document.createElement('div')
+        card.textContent=title
+        card.appendChild(document.createElement('b')).textContent=value
+        byId('cards').append(card)
+      }
+      const missed = indexes.filter(i=>!run.rows[i][2]).map(i=>labels[i][0])
+      byId('failures').textContent = !data.length ? 'No matching cases.' : missed.length ? 'Default search missed '+missed.join(', ')+'.' : 'Default search passed all selected cases.'
+    }
+  }
+}
+document.querySelector('form').onchange=render
+document.querySelector('form').onreset=event=>{
+  event.preventDefault()
+  for (const select of event.currentTarget.querySelectorAll('select')) select.value=''
+  render()
+}
+render()
+</script>
+</body>
+</html>

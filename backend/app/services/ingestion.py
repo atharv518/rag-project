@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from time import monotonic
 from uuid import uuid4
 
@@ -13,9 +13,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import Settings
 from app.core.errors import AppValidationError, PrivacyPolicyViolationError
-from app.db.models import Document, DocumentChunk, Source
+from app.db.models import Document, DocumentChunk, Publication, Source
 from app.db.session import async_session_maker
-from app.services.embeddings import provider
+from app.services.embeddings import normalized, provider
 from app.services.passages import extract, split
 from app.services.storage import storage
 
@@ -169,6 +169,11 @@ class Ingestion:
                     doc.error_message = failure
 
     async def publish(self, job, chunks, vectors, model) -> bool:
+        if not chunks or len(chunks) != len(vectors) or not model:
+            raise AppValidationError("Incomplete index.", error_code="INVALID_INDEX")
+        # Validate even third-party adapters before touching the active index.
+        for index, vector in enumerate(vectors):
+            vectors[index] = normalized(vector)
         async with self.sessions.begin() as db:
             locked = await self.locked(db, job)
             if not locked:
@@ -182,6 +187,17 @@ class Ingestion:
             await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == doc.id))
             if doc.status == "indexed":
                 doc.version += 1
+            now = datetime.now(UTC)
+            source.effective_date = source.effective_date or now.date()
+            db.add(
+                Publication(
+                    document_id=doc.id,
+                    version=doc.version,
+                    indexed_at=now,
+                    effective_date=source.effective_date,
+                    digest=source.digest,
+                )
+            )
             doc.name = source.name
             doc.file_type = source.name.rsplit(".", 1)[1].lower()
             doc.file_size_bytes = source.size

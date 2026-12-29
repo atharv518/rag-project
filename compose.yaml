@@ -31,6 +31,8 @@ services:
       APP_ENV: development
       EMBEDDING_PROVIDER: potion
       CHAT_PROVIDER: extractive
+      CONNECTORS:
+      HYBRID_SEARCH:
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-465}
       SMTP_FROM: ${SMTP_FROM:-}
@@ -45,6 +47,16 @@ services:
       interval: 5s
       timeout: 4s
       retries: 15
+
+  frontend:
+    profiles: [dev]
+    build: ./frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports: ["127.0.0.1:5173:5173"]
+    environment:
+      VITE_PROXY_TARGET: http://backend:8000
 
   test-db:
     <<: *postgres

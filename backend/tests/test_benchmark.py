@@ -131,7 +131,7 @@ def cases():
         yield org, reason, question, None
 
 
-async def fixtures(c, sessions, config):
+async def fixtures(c, sessions, config, supplement=None):
     _, alice = await account(c, "alice")
     nova = await company(c, "novatech")
     invite = await issue(c, nova, "employee")
@@ -161,6 +161,11 @@ async def fixtures(c, sessions, config):
         documents["personal", title] = await submit(
             c, f"# {title}\n{statement}".encode(), title + ".md"
         )
+    if supplement:
+        title, content = supplement
+        documents["nova", title] = await submit(
+            c, content.encode(), title + ".md", nova + "/documents", **{"X-Audience": "members"}
+        )
     queue = Ingestion(config, sessions)
     while await queue.step():
         pass
@@ -177,7 +182,10 @@ async def fixtures(c, sessions, config):
             else mapping[row.document_id]
         )
         assert row.chunk_metadata["version"] == 1
-        chunks[key] = row
+        if supplement:
+            chunks.setdefault(key, []).append(row)
+        else:
+            chunks[key] = row
     assert len(chunks) == len(documents) + 3
     c.cookies.clear()
     await c.post("public/session")
@@ -195,6 +203,7 @@ async def fixtures(c, sessions, config):
 async def test_semantic_baseline(api, monkeypatch):
     c, sessions, config = api
     config.EMBEDDING_PROVIDER = "potion"
+    config.HYBRID_SEARCH = False
     config.CHAT_PROVIDER = "extractive"
     config.GUEST_QUERY_QUOTA = 10
     chunks, identities = await fixtures(c, sessions, config)

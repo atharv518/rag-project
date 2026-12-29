@@ -1,6 +1,6 @@
 # NovaKnowledge
 
-NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 6 adds department access, company administration, answer feedback and aggregate reporting. The demo uses local embeddings and returns a passage from an authorized document or asks for more detail.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 7 adds version history, approved source connectors and measured hybrid search. The demo uses local embeddings and returns a passage from an authorized document or asks for more detail.
 
 The local planning folder `sources/` contains the v3 roadmap and the phase audit records. Git excludes these working documents.
 
@@ -12,7 +12,7 @@ Use Docker Desktop with Linux containers or Docker Engine with Compose v2 or new
 docker compose --profile dev up --build -d --wait
 ```
 
-The first image build downloads about 31 MB of pinned model files and verifies their SHA-256 values. Compose waits for PostgreSQL, runs Alembic to head, seeds the public guide once and starts FastAPI. It uses PostgreSQL 16 with pgvector 1.0.0 and a Python 3.12 image. The Compose credentials are exclusively for local containers. The database has no published host port. The backend build excludes local environment files.
+The first image build downloads about 31 MB of pinned model files and verifies their SHA-256 values. Compose waits for PostgreSQL, runs Alembic to head, seeds the public guide once, starts FastAPI on port `8000`, and starts the Vite frontend on port `5173`. It uses PostgreSQL 16 with pgvector 1.0.0 and a Python 3.12 image. The Compose credentials are exclusively for local containers. The database has no published host port. The backend build excludes local environment files.
 
 - [Health](http://127.0.0.1:8000/api/v1/health) returns HTTP 200 when the database and expected vector column are ready. Network failures, missing tables or incompatible dimensions yield 503.
 - [Swagger](http://127.0.0.1:8000/docs) and [OpenAPI](http://127.0.0.1:8000/openapi.json) are available with debug enabled. Each response carries an X-Request-ID.
@@ -23,12 +23,36 @@ For the UI install Node.js 22 or 24 with npm. From the project root in a second 
 ```sh
 cd frontend
 npm ci
+npm run lint
 npm run typecheck
 npm run build
 npm run dev
 ```
 
 Open [localhost:5173](http://localhost:5173). Create a test account with an email address and a password of 8–128 characters, then sign in. To try public chat without registering, select **Continue as guest**. [Proxied health](http://localhost:5173/api/v1/health) should match the API. Use the default `/api/v1` client base or a same-site VITE_API_URL. VITE variables are public.
+
+### Start without Docker (local Python)
+
+If you are running against a configured `backend/.env` (for example, your development Supabase database) instead of Docker Compose, use Python 3.12 or newer.
+
+One-command startup from the repository root (PowerShell):
+
+```powershell
+.\start.ps1
+```
+
+Or run the backend and frontend manually in two terminals from `backend`:
+
+```powershell
+Set-Location backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\python.exe -m app.services.public_guide
+.\.venv\Scripts\uvicorn.exe app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Then start the frontend in a second terminal with `npm run dev` from `frontend`.
 
 ## Cited chat
 
@@ -40,6 +64,51 @@ Open [localhost:5173](http://localhost:5173). Create a test account with an emai
 The workspace prefixes under `/api/v1` are `/public`, `/personal` and `/org/{org_id}`. Initialize public access with POST `/public/session`. POST `/chat` under a prefix with a `question` of 1–1,500 characters, a UUID `request_id` and optionally a previous `conversation_id` from that workspace. Reuse the same request ID and body after interruption. Authenticated and guest POSTs use the browser headers below. Guest quota is reserved before retrieval.
 
 The response uses server-sent events with JSON payloads. `start` includes any guest quota, `delta` carries verified answer text and `done` carries the saved turn and references. A terminal `error` distinguishes indexing, access and provider failures. GET `/conversations` returns the latest 100 turns. GET `/citations/{chunk_id}` rechecks current source access. The earlier `/history` endpoint lists citation opens. Migration `0008_chat` enables row-level security on chat turns. Downgrading it discards conversations.
+
+## Phase 7 · Current sources and search quality
+
+Open the [evaluation dashboard](http://127.0.0.1:5173/evaluation.html) in Vite or open [the offline copy](frontend/public/evaluation.html) beside its data file. The dashboard includes only synthetic case labels and measurements. Filter by identity, question type or held-out status.
+
+### Versions
+
+The upload form accepts an optional effective date (`X-Effective-Date`, YYYY-MM-DD, today or earlier in UTC). Blank dates default to publication day. This is descriptive metadata. An upload becomes active after validation. A pending or failed replacement leaves the previous version searchable. Retry a failed upload or supply another file. Re-indexing an uploaded document preserves its effective date.
+
+GET `/documents/{doc_id}/versions` under the personal or company prefix returns publication times, effective dates and active status for authorized readers. The active version is derived from the parent document. Switching versions retires old passages, including citation targets, in the same transaction. Old content is not available for rollback. Historical metadata is removed on document deletion. Migration `0010_publications` records the current version of earlier documents with unknown dates. Downgrading discards the ledger and connector associations and leaves connected files as ordinary snapshots. Back up before downgrading.
+
+### Approved public sources
+
+The operator sets `CONNECTORS` as JSON in the backend environment or Compose shell and restarts the backend. Replace the sample key with the company UUID from its workspace URL. Use public content approved for the intended audience. No credentials or arbitrary browser-supplied destinations are accepted.
+
+```json
+{
+  "00000000-0000-0000-0000-000000000001": {
+    "example": {"kind":"website","url":"https://example.org/"},
+    "guide": {"kind":"github","url":"https://github.com/github/gitignore/blob/main/README.md"}
+  }
+}
+```
+
+An admin selects **Connect**, waits for indexing and sets the audience. New connections default to admins only. **Sync source** refreshes one URL, preserving access. The equivalent routes under the company prefix are GET `/connectors` and POST `/connectors/{key}/sync`. A new adapter registers in `app/services/connectors.py` and supplies plain text or Markdown to the common ingestion path.
+
+Sync is manual. Each entry imports one UTF-8 HTML page or one public GitHub Markdown or text file via the Contents API. Use a simple branch, tag or commit without slashes. No crawling, scripts, private repositories or redirects. Responses are capped at 2 MiB or the upload limit, whichever is smaller. Only public HTTPS addresses are accepted. URLs are visible to document readers. Avoid private information in paths.
+
+At sync, an unavailable or forbidden source (401, 403, 404, 410 or 451) removes the snapshot and queues object cleanup. Recognized rate limits, transport failures and failed indexing preserve the last valid version. Upstream changes are invisible until sync. To revoke immediately, delete the connected document in the workspace. When retiring an approval, delete the snapshot too or use **Remove unapproved source** after restarting. Changing a URL requires removing its old snapshot first.
+
+### Reproduce the comparison
+
+With the separate test database running and the pinned model prepared, run from `backend` in PowerShell.
+
+```powershell
+$env:NOVA_LIVE_TESTS = '1'
+$env:NOVA_COMPARE = '1'
+.venv/Scripts/python.exe -m pytest -q tests/test_comparison.py
+if ($LASTEXITCODE -eq 0) { .venv/Scripts/python.exe scripts/publish_evaluation.py }
+Remove-Item Env:NOVA_COMPARE, Env:NOVA_LIVE_TESTS
+```
+
+The publisher reads local reports in `sources/phase7-results`. For a fresh directory, set `NOVA_RESULTS` and pass that same path to the publisher. Run `npm run test:e2e:evaluation` from frontend. Use `NOVA_CONNECTOR_SMOKE=1` with live tests for optional anonymous imports of the two public examples. The ordinary connector tests use deterministic upstream responses.
+
+The 64-case comparison adds a long manual and 12 cases to the Phase 5 set. All variants use the same roles and evidence labels. The local Potion and extractive path combines a scoped cosine shortlist and PostgreSQL English full-text matches by weighted reciprocal rank (75% vector, 25% keyword, constant 60). Both lists come from the same materialized authorized passages. The vector threshold only applies to the vector branch. This recovered three answers, with a larger context budget. Alternative providers and mixed-model indexes retain vector search. Set `HYBRID_SEARCH=false` to restore the semantic baseline.
 
 ### Reproduce the Phase 5 evaluation
 

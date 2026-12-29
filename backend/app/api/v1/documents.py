@@ -1,6 +1,7 @@
 """Authorize before consuming a bounded raw upload. Never accept owner or bucket fields."""
 
 import asyncio
+from datetime import UTC, date, datetime
 from typing import Annotated
 from urllib.parse import unquote
 from uuid import UUID
@@ -10,10 +11,10 @@ from fastapi import APIRouter, Depends, Header, Request
 from app.api.v1.identity import ACCESS, DB, BodyTooLarge, BrowserRoute, Config
 from app.api.v1.workspace import Actor, Admin, company_scope, limited, personal_scope
 from app.core.errors import AppValidationError, ConflictError, RateLimitError
-from app.repositories.documents import listing, managed
+from app.repositories.documents import listing, managed, versions
 from app.repositories.evidence import CompanyScope, Scope
-from app.schemas.documents import Accepted, DocumentInfo
-from app.services import documents
+from app.schemas.documents import Accepted, DocumentInfo, VersionInfo
+from app.services import connectors, documents
 from app.services.passages import MEDIA, validate_name
 
 router = APIRouter(tags=["Documents"])
@@ -33,6 +34,36 @@ class UploadRoute(BrowserRoute):
 
 async def admin_scope(user: Actor, company: Admin):
     return CompanyScope(user.id, company.id)
+
+
+connections = APIRouter(prefix="/org/{org_id:uuid}/connectors", route_class=BrowserRoute)
+
+
+@connections.get("")
+async def approved_sources(config: Config, company: Admin):
+    return config.CONNECTORS.get(company.id, {})
+
+
+@connections.post("/{key}/sync", dependencies=limited)
+async def sync_source(
+    request: Request,
+    db: DB,
+    config: Config,
+    scope: Annotated[CompanyScope, Depends(admin_scope)],
+    key: str,
+):
+    queue = request.app.state.ingestion
+    if queue.uploads.locked():
+        raise RateLimitError("Upload capacity reached. Please retry.")
+    async with queue.uploads:
+        result = await connectors.sync(
+            db, config, scope, request.cookies.get(ACCESS, ""), request.state.request_id, key
+        )
+    queue.wake.set()
+    return result
+
+
+router.include_router(connections)
 
 
 async def receive(request: Request, limit: int) -> bytes:
@@ -67,6 +98,10 @@ def routes(prefix: str, read_scope, write_scope):
     async def list_documents(db: DB, scope: Reader) -> list[DocumentInfo]:
         return await listing(db, scope)
 
+    @api.get("/{doc_id}/versions")
+    async def list_versions(db: DB, scope: Reader, doc_id: UUID) -> list[VersionInfo]:
+        return await versions(db, scope, doc_id)
+
     @uploads.post("", status_code=202, openapi_extra=UPLOAD)
     @uploads.post("/{doc_id}/replace", status_code=202, openapi_extra=UPLOAD)
     async def upload_document(
@@ -76,14 +111,19 @@ def routes(prefix: str, read_scope, write_scope):
         scope: Uploader,
         x_file_name: Annotated[str, Header(description="Percent-encoded UTF-8 filename")],
         x_audience: Annotated[str | None, Header(max_length=80)] = None,
+        x_effective_date: Annotated[date | None, Header()] = None,
         doc_id: UUID | None = None,
     ) -> Accepted:
+        if x_effective_date and x_effective_date > datetime.now(UTC).date():
+            raise AppValidationError("Choose today or an earlier effective date.")
         if request.query_params or (x_audience and (doc_id or not isinstance(scope, CompanyScope))):
             raise AppValidationError("Scope and existing audience are fixed by the workspace.")
         if isinstance(scope, CompanyScope):
             await documents.audience_fields(db, scope, x_audience or "admins", bool(doc_id))
         if doc_id:
-            _, candidate = await managed(db, scope, doc_id)
+            current, candidate = await managed(db, scope, doc_id)
+            if current.connector:
+                raise ConflictError("Sync the connected source to replace it.")
             if candidate and candidate.state != "failed":
                 raise ConflictError("An upload is already being indexed.")
         # Release membership locks and the pool connection during client and storage I/O.
@@ -106,6 +146,7 @@ def routes(prefix: str, read_scope, write_scope):
                 data,
                 x_audience or "admins",
                 doc_id,
+                effective_date=x_effective_date,
             )
         queue.wake.set()
         return Accepted(id=result)

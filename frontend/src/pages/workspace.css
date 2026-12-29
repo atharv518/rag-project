@@ -44,7 +44,9 @@
 .documents .action { margin: 0; width: auto; min-height: 40px; padding: 8px 22px; }
 .document-actions, .document-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-size: 14px; }
 .document-row { padding: 15px 0; border-bottom: 1px solid #dfe8df; justify-content: space-between; }
-.document-row > div { min-width: 0; }
+.document-row > div { min-width: 0; overflow-wrap: anywhere; }
+.document-row summary { cursor: pointer; color: var(--pine); margin-top: 6px; }
+.document-row details > div { margin: 8px 0; padding-left: 12px; border-left: 2px solid #c6dacf; }
 .workspace .company h2 { margin: 32px 0 14px; font-weight: 650; font-size: 19px; letter-spacing: -.025em; }
 .workspace .company-info, .workspace .person { display: flex; align-items: center; gap: 14px; }
 .workspace .company-info { margin-top: 16px; color: var(--muted); font-size: 13px; flex-wrap: wrap; }

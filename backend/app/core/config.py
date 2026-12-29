@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
@@ -36,6 +38,11 @@ def _resolve_env_file() -> str | None:
     if os.environ.get("APP_ENV") == "testing" or os.environ.get("RAG_IGNORE_DOTENV") == "1":
         return None
     return str(_DEFAULT_ENV_FILE) if _DEFAULT_ENV_FILE.exists() else None
+
+
+class Connector(BaseModel, extra="forbid"):
+    kind: str = Field(pattern=r"^[a-z]{1,24}$")
+    url: str = Field(max_length=1024, pattern=r"^https://[a-z0-9.-]+/[a-zA-Z0-9._~/+-]*$")
 
 
 class Settings(BaseSettings):
@@ -64,6 +71,18 @@ class Settings(BaseSettings):
     # Storage
     # ------------------------------------------------------------------ #
     STORAGE_BACKEND: Literal["local", "supabase"] = "local"
+    CONNECTORS: dict[UUID, dict[str, Connector]] = {}
+
+    @field_validator("CONNECTORS")
+    @classmethod
+    def validated_sources(cls, sources):
+        for entries in sources.values():
+            if any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", key) for key in entries):
+                raise ValueError("Choose a short lowercase connector name.")
+            if len({item.url for item in entries.values()}) != len(entries):
+                raise ValueError("Only register each source once per company.")
+        return sources
+
     LOCAL_STORAGE_PATH: Path = _BACKEND_DIR / ".documents"
     STORAGE_BUCKET_DOCUMENTS: str = "ragproject-documents"
     STORAGE_SIGNED_URL_EXPIRY_SECONDS: int = 900
@@ -77,6 +96,7 @@ class Settings(BaseSettings):
     LLM_REQUEST_TIMEOUT_SECONDS: int = Field(default=30, gt=0)
     SYNTHETIC_QUESTION_DIGESTS: set[str] = set()
     CHAT_MIN_SIMILARITY: float = Field(default=0.44, ge=0, le=1)
+    HYBRID_SEARCH: bool = True
     LLM_MAX_RETRIES: int = 3
 
     # ------------------------------------------------------------------ #

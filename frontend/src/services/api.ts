@@ -7,7 +7,7 @@ export class ApiError extends Error {
 }
 
 export class Upload {
-  constructor(readonly file: File, readonly audience?: string) {}
+  constructor(readonly file: File, readonly audience?: string, readonly effectiveDate?: string) {}
 }
 
 export async function request<T>(path: string, data?: unknown, signal?: AbortSignal, account?: string): Promise<T> {
@@ -22,6 +22,7 @@ export async function request<T>(path: string, data?: unknown, signal?: AbortSig
       ...(data instanceof Upload ? {
         'Content-Type': data.file.type || 'application/octet-stream',
         'X-File-Name': encodeURIComponent(data.file.name),
+        ...(data.effectiveDate ? { 'X-Effective-Date': data.effectiveDate } : {}),
         ...(data.audience ? { 'X-Audience': data.audience } : {}),
       } : post ? { 'Content-Type': 'application/json' } : {}),
       ...(account ? { 'X-Nova-Account': account } : {}),

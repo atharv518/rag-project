@@ -1,6 +1,6 @@
 """One opaque private object per upload. Detached objects await durable cleanup."""
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
@@ -37,3 +37,18 @@ class Source(Base):
     )
     failure: Mapped[str | None] = mapped_column(String(32))
     request_id: Mapped[str] = mapped_column(String(128))
+    effective_date: Mapped[date | None]
+
+
+class Publication(Base):
+    """Only the parent version is active. Historical rows never retain passage text."""
+
+    __tablename__ = "document_versions"
+
+    document_id: Mapped[UUID] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    effective_date: Mapped[date | None]
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    digest: Mapped[str | None] = mapped_column(String(64))
