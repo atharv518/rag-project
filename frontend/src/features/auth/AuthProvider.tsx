@@ -21,9 +21,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(() => {
     const attempt = ++version.current
-    setError('')
     restoreProfile().then(profile => {
-      if (attempt === version.current) setUser(profile)
+      if (attempt === version.current) {
+        setError('')
+        setUser(profile)
+      }
     }).catch(err => {
       if (attempt === version.current) {
         setUser(null)
