@@ -21,7 +21,7 @@ from app.db.models import ChatTurn, GuestSession, Membership, UsageRecord
 from app.repositories import chat as repository
 from app.repositories.evidence import ChatScope, CompanyScope, PublicScope
 from app.schemas.chat import Question, Turn
-from app.services import answers, embeddings, identity
+from app.services import answers, embeddings, identity, insights
 
 log = structlog.get_logger(__name__)
 
@@ -196,7 +196,16 @@ async def respond(
     elif not public:
         db.add(
             UsageRecord(
-                user_id=scope.user_id, organization_id=org, request_type="chat", request_key=key
+                user_id=scope.user_id,
+                organization_id=org,
+                request_type="chat",
+                request_key=key,
+                department=select(Membership.department)
+                .where(Membership.id == membership)
+                .scalar_subquery()
+                if org
+                else None,
+                gap=insights.topic(form.question) if org and not sources else None,
             )
         )
     refs = await ensure_current(db, scope, token, stored.sources, membership)

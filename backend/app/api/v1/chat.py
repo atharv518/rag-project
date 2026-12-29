@@ -11,9 +11,10 @@ from fastapi.responses import StreamingResponse
 from app.api.v1.identity import ACCESS, DB, GUEST, BrowserRoute, Config, Network
 from app.api.v1.workspace import company_scope, personal_scope
 from app.core.errors import AppError, NotFoundError
+from app.db.models import ChatTurn
 from app.repositories import chat as repository
 from app.repositories.evidence import ChatScope, PublicScope, citation
-from app.schemas.chat import Question, Turn
+from app.schemas.chat import Feedback, Question, Turn
 from app.schemas.workspace import Citation
 from app.services import chat, guest
 from app.services.identity import digest
@@ -47,6 +48,19 @@ def register(prefix: str, dependency):
     @api.get("/conversations")
     async def conversations(db: DB, scope: Workspace) -> list[Turn]:
         return await repository.history(db, scope)
+
+    @api.post("/feedback/{key}", status_code=204)
+    async def feedback(db: DB, scope: Workspace, key: str, form: Feedback) -> None:
+        turn = await db.scalar(repository.turns(scope).where(ChatTurn.key == key).with_for_update())
+        if (
+            not turn
+            or repository.present(
+                turn, await repository.references(db, scope, set(turn.sources))
+            ).unavailable
+        ):
+            raise NotFoundError("Exchange unavailable.")
+        turn.feedback = form.rating
+        await db.commit()
 
     @api.post(
         "/chat",

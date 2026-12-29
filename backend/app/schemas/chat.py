@@ -25,7 +25,16 @@ class Message(BaseModel):
     content: str
 
 
+class Feedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    rating: Literal[
+        "helpful", "unhelpful", "incorrect", "wrong_citation", "outdated", "missing_evidence"
+    ]
+
+
 class Turn(BaseModel):
+    key: str
+    feedback: str | None
     conversation_id: UUID
     created_at: datetime
     messages: list[Message]

@@ -70,7 +70,13 @@ def scoped(query, scope: ChatScope):
             Document.visibility == "organization",
             Document.organization_id == scope.organization_id,
             Membership.user_id == scope.user_id,
-            or_(~Document.admin_only, Membership.role == "admin"),
+            or_(
+                ~Document.admin_only,
+                Membership.role == "admin",
+                Membership.department == Document.department,
+                Membership.id == Document.grant_id,
+                Membership.role.cast(String) == Document.reader_role,
+            ),
         )
     raise ValueError("Explicit workspace required")
 

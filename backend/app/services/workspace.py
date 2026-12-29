@@ -9,9 +9,11 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.core.errors import AuthorizationError, ConflictError, NotFoundError
 from app.db.models import Invitation, Membership, MembershipRole, Organization, User, WorkspaceEvent
 from app.schemas.workspace import Company, Invite, Issued, Member, NewCompany, Pending, Team
+from app.services import mail
 from app.services.identity import digest
 
 
@@ -22,10 +24,16 @@ def event(
     action: str,
     target: UUID | None = None,
     role: MembershipRole | None = None,
+    outcome: str = "success",
 ) -> None:
     db.add(
         WorkspaceEvent(
-            actor_id=actor, organization_id=org, action=action, target_id=target, role=role
+            actor_id=actor,
+            organization_id=org,
+            action=action,
+            target_id=target,
+            role=role,
+            outcome=outcome,
         )
     )
 
@@ -34,8 +42,10 @@ async def deny(
     db: AsyncSession, actor: UUID, org: UUID | None, action: str, target: UUID | None = None
 ) -> NoReturn:
     await db.rollback()
-    event(db, actor, org, action, target)
+    event(db, actor, org, action, target, outcome="denied")
     await db.commit()
+    if action in ("upload.denied", "report.denied", "grant.denied", "invitation.denied"):
+        raise AuthorizationError("Permission required.")
     if action == "admin.denied":
         raise AuthorizationError("Administrator access required.")
     if action == "invite.denied":
@@ -84,6 +94,28 @@ async def resolve(db: AsyncSession, actor: UUID, org: UUID, *, admin: bool, writ
     return Company(id=org, name=company.name, slug=company.slug, role=role)
 
 
+async def membership(db: AsyncSession, actor: UUID, org: UUID) -> Membership:
+    member = await db.scalar(
+        select(Membership)
+        .where(Membership.user_id == actor, Membership.organization_id == org)
+        .execution_options(populate_existing=True)
+    )
+    if not member:
+        await deny(db, actor, org, "workspace.denied")
+    return member
+
+
+async def revoke_pending(db, actor, org, target):
+    revoked = await db.scalars(
+        update(Invitation)
+        .where(*pending(org), Invitation.issued_by == target)
+        .values(revoked_at=func.clock_timestamp())
+        .returning(Invitation.id)
+    )
+    for invitation_id in revoked:
+        event(db, actor, org, "invite.revoke", invitation_id)
+
+
 def pending(org: UUID):
     return (
         Invitation.organization_id == org,
@@ -95,7 +127,14 @@ def pending(org: UUID):
 
 async def team(db: AsyncSession, org: UUID) -> Team:
     members = await db.execute(
-        select(User.id, User.email, Membership.role)
+        select(
+            User.id,
+            User.email,
+            Membership.role,
+            Membership.department,
+            Membership.can_publish,
+            Membership.can_invite,
+        )
         .join(Membership, Membership.user_id == User.id)
         .where(Membership.organization_id == org)
         .order_by(User.email)
@@ -109,7 +148,13 @@ async def team(db: AsyncSession, org: UUID) -> Team:
     )
 
 
-async def issue(db: AsyncSession, actor: UUID, org: UUID, form: Invite) -> Issued:
+async def issue(db: AsyncSession, actor: UUID, org: UUID, form: Invite, config: Settings) -> Issued:
+    await resolve(db, actor, org, admin=False, write=True)
+    member = await membership(db, actor, org)
+    if member.role != "admin" and not (
+        member.role == "manager" and member.can_invite and form.role == "employee"
+    ):
+        await deny(db, actor, org, "invitation.denied")
     email = form.email.lower()
     if await db.scalar(
         select(Membership.id)
@@ -132,7 +177,12 @@ async def issue(db: AsyncSession, actor: UUID, org: UUID, form: Invite) -> Issue
     db.add(invitation)
     event(db, actor, org, "invite.issue", invitation.id, form.role)
     await db.commit()
-    return Issued(**Pending.model_validate(invitation).model_dump(), code=code)
+    result = Issued(**Pending.model_validate(invitation).model_dump(), code=code)
+    if form.deliver:
+        result.delivery = await mail.deliver(config, email, code)
+        event(db, actor, org, "invite.email", invitation.id, outcome=result.delivery)
+        await db.commit()
+    return result
 
 
 async def revoke(db: AsyncSession, actor: UUID, org: UUID, invitation_id: UUID) -> None:
@@ -163,7 +213,10 @@ async def accept(db: AsyncSession, user: User, code: str) -> Company:
         .where(
             Membership.user_id == invite.issued_by,
             Membership.organization_id == org,
-            Membership.role == "admin",
+            (Membership.role == "admin")
+            | (
+                (Membership.role == "manager") & Membership.can_invite & (invite.role == "employee")
+            ),
             User.is_active,
         )
     )
@@ -205,15 +258,8 @@ async def change(
         )
         if not successor:
             raise ConflictError("Promote another active member before changing the last admin.")
-        # An old invitation must not revive if its issuer is later promoted again.
-        revoked = await db.scalars(
-            update(Invitation)
-            .where(*pending(org), Invitation.issued_by == target)
-            .values(revoked_at=func.clock_timestamp())
-            .returning(Invitation.id)
-        )
-        for invitation_id in revoked:
-            event(db, actor, org, "invite.revoke", invitation_id)
+    await revoke_pending(db, actor, org, target)
+    member.can_invite = member.can_publish = False
     if role is None:
         await db.delete(member)
     else:

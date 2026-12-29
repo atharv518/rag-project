@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.errors import AppValidationError, ConflictError, ExternalServiceError
-from app.db.models import Document, Source
+from app.db.models import Document, Membership, Source
 from app.repositories.documents import managed
 from app.repositories.evidence import CompanyScope, Scope
 from app.services import workspace
@@ -23,6 +23,53 @@ def organization(scope: Scope):
     return scope.organization_id if isinstance(scope, CompanyScope) else None
 
 
+async def audience_fields(db, scope: CompanyScope, audience: str, replacement: bool):
+    org, actor = scope.organization_id, scope.user_id
+    await workspace.resolve(db, actor, org, admin=False, write=True)
+    member = await workspace.membership(db, actor, org)
+    admin = member.role == "admin"
+    if not admin and (replacement or member.role != "manager"):
+        await workspace.deny(db, actor, org, "upload.denied")
+    if audience == "members" and (admin or member.can_publish):
+        return {"admin_only": False}
+    if audience == "admins" and admin:
+        return {"admin_only": True}
+    kind, _, value = audience.partition(":")
+    if (
+        kind == "department"
+        and value
+        and (
+            value == member.department
+            or (
+                admin
+                and await db.scalar(
+                    select(Membership.id).where(
+                        Membership.organization_id == org, Membership.department == value
+                    )
+                )
+            )
+        )
+    ):
+        return {"admin_only": True, "department": value}
+    if admin and kind == "role" and value in ("manager", "employee"):
+        return {"admin_only": True, "reader_role": value}
+    if admin and kind == "grant":
+        try:
+            target = UUID(value)
+        except ValueError:
+            raise AppValidationError("Invalid recipient.") from None
+        recipient = await db.scalar(
+            select(Membership).where(
+                Membership.organization_id == org, Membership.user_id == target
+            )
+        )
+        if recipient:
+            return {"admin_only": True, "grant_id": recipient.id}
+    if admin:
+        raise AppValidationError("Choose a valid company audience.")
+    await workspace.deny(db, actor, org, "upload.denied")
+
+
 async def submit(
     db: AsyncSession,
     config: Settings,
@@ -32,8 +79,9 @@ async def submit(
     name: str,
     kind: str,
     data: bytes,
-    admins: bool,
+    audience: str,
     doc_id: UUID | None,
+    expected_source: str | None = None,
 ):
     try:
         await extract(data, kind, check=True)
@@ -62,10 +110,11 @@ async def submit(
     org = organization(scope)
     if actor.id != scope.user_id:
         await workspace.deny(db, actor.id, org, "document.denied")
-    if org:
-        await workspace.resolve(db, scope.user_id, org, admin=True, write=True)
+    fields = await audience_fields(db, scope, audience, bool(doc_id)) if org else {}
     if doc_id:
         doc, candidate = await managed(db, scope, doc_id)
+        if expected_source and (doc.storage_key != expected_source or candidate):
+            raise ConflictError("Source changed during re-indexing.")
         if candidate:
             if candidate.state != "failed":
                 raise ConflictError("An upload is already being indexed.")
@@ -82,7 +131,7 @@ async def submit(
             file_size_bytes=len(data),
             uploaded_by=actor.id,
             visibility="organization" if org else "personal",
-            admin_only=admins,
+            **fields,
             organization_id=org,
             owner_user_id=None if org else actor.id,
         )
@@ -99,9 +148,37 @@ async def submit(
         raise ConflictError("Upload reservation expired.")
     source.document_id = doc.id
     source.available_at = func.now()
-    workspace.event(db, actor.id, org, "document.replace" if doc_id else "document.upload", doc.id)
+    action = "document.replace" if doc_id else "document.upload"
+    workspace.event(db, actor.id, org, "document.reindex" if expected_source else action, doc.id)
     await db.commit()
     return doc.id
+
+
+async def reindex(db, config, scope, access, request_id, doc_id):
+    doc, candidate = await managed(db, scope, doc_id)
+    source = await db.scalar(select(Source).where(Source.document_id == doc_id, Source.active))
+    if candidate or not source or doc.storage_key != source.id.hex:
+        raise ConflictError("Re-index requires an indexed file with no pending replacement.")
+    await db.commit()
+    try:
+        data = await storage(config, source).read(source.id, source.size)
+    except Exception:  # noqa: BLE001 - hide private storage details
+        raise ExternalServiceError("Private storage unavailable.") from None
+    if hashlib.sha256(data).hexdigest() != source.digest:
+        raise ConflictError("Stored file changed. Replace the document.")
+    await submit(
+        db,
+        config,
+        scope,
+        access,
+        request_id,
+        source.name,
+        source.name.rsplit(".", 1)[1].lower(),
+        data,
+        "admins",
+        doc_id,
+        source.id.hex,
+    )
 
 
 async def retry(db: AsyncSession, scope: Scope, doc_id: UUID, request_id: str):

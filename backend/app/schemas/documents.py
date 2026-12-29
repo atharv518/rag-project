@@ -10,7 +10,8 @@ class DocumentInfo(BaseModel):
     id: UUID
     name: str
     size: int | None
-    audience: Literal["personal", "members", "admins"]
+    audience: str
+    recipient_id: UUID | None = None
     version: int
     status: DocumentStatus
     chunks: int

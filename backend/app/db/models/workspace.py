@@ -33,7 +33,20 @@ class WorkspaceEvent(Base):
     # Retain identifiers even after deletion, including attempted unknown organization IDs.
     actor_id: Mapped[UUID] = mapped_column(index=True)
     organization_id: Mapped[UUID | None] = mapped_column(index=True)
+    outcome: Mapped[str] = mapped_column(String(16), server_default="success")
     action: Mapped[str] = mapped_column(String(48))
     target_id: Mapped[UUID | None]
     role: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class DocumentationTask(Base):
+    __tablename__ = "documentation_tasks"
+    organization_id: Mapped[UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), primary_key=True
+    )
+    topic: Mapped[str] = mapped_column(String(48), primary_key=True)
+    assignee: Mapped[UUID] = mapped_column(ForeignKey("memberships.id", ondelete="CASCADE"))
+    assigned_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

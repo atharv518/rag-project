@@ -1,0 +1,17 @@
+.overview { margin: 22px 0 14px; padding: 18px; border-radius: 16px; background: #f4f8f4; border: 1px solid #dbe6dc; font-size: 14px; }
+.report-head, .report-line, .review { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,118px), 1fr)); gap: 8px; margin: 14px 0; }
+.metrics div { background: white; border-radius: 10px; padding: 12px; color: #4a625a; font-size: 12px; }
+.metrics b { display: block; font-size: 25px; color: var(--pine); }
+.overview details { border-top: 1px solid #dbe6dc; padding: 10px 0; }
+.overview details:last-child { padding-bottom: 0; }
+.overview summary, .permissions summary { cursor: pointer; font-weight: 600; color: var(--pine); }
+.overview h3 { font-size: 14px; margin: 16px 0 6px; }
+.report-line { font-size: 13px; padding: 8px 0; }
+.activity { max-height: 320px; overflow: auto; }
+.workspace .permissions { padding: 0 0 14px; font-size: 13px; }
+.workspace .toggle { display: flex; align-items: center; gap: 8px; font-size: 14px; grid-column: 1/-1; }
+.workspace .toggle input { margin: 0; width: 17px; height: 17px; accent-color: var(--pine); }
+.workspace .review { justify-content: flex-start; margin-top: 10px; font-size: 12px; }
+.workspace .review select { font-size: 12px; height: 32px; }
+.workspace .review select, .overview select, .documents select { max-width: 100%; min-width: 0; }

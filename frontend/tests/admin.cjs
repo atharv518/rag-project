@@ -1,0 +1,72 @@
+// Synthetic company only. No email leaves the app.
+const { chromium } = require('playwright')
+const assert = require('node:assert/strict')
+const { account, create, email, upload } = require('./workspaces.cjs')
+
+async function run(browser) {
+  const admin = await account(browser, 'owner')
+  const manager = await account(browser, 'lead')
+  await create(admin, 'Atlas')
+  await admin.locator('.overview summary', {hasText:'Company settings'}).click()
+  await admin.fill('[name=companyName]', 'Atlas Labs')
+  await admin.getByText('Save name').click()
+  await admin.locator('h1',{hasText:'Atlas Labs'}).waitFor()
+  await admin.fill('.invite input[type=email]', email('lead'))
+  await admin.selectOption('.invite select','manager')
+  await admin.click('.invite button')
+  const code = await admin.locator('.notice code').textContent()
+  await manager.click('a[href="/join"]')
+  await manager.fill('[name=code]',code)
+  await manager.click('form button.action')
+  await manager.locator('.badge',{hasText:'manager'}).waitFor()
+  assert.equal(await manager.locator('.overview, .invite, .documents form').count(),0)
+  await admin.reload()
+  await admin.locator('h2',{hasText:'Members (2)'}).waitFor()
+  const permissions = admin.locator('.person',{hasText:email('lead')}).locator('..').locator('details')
+  await permissions.locator('summary').click()
+  await permissions.locator('input[name=department]').fill('field-sales')
+  await permissions.locator('input[name=publish]').check()
+  await permissions.locator('input[name=invite]').check()
+  await permissions.getByText('Save access').click()
+  await permissions.locator('summary',{hasText:'field-sales'}).waitFor()
+  await manager.reload()
+  await manager.locator('.overview',{hasText:'field-sales'}).waitFor()
+  assert.equal(await manager.locator('.invite option').count(),1)
+  assert.equal(await manager.locator('.activity, .person').count(),0)
+  const question = 'How many days of annual leave do I get?'
+  await manager.locator('.composer textarea').fill(question)
+  await manager.click('.composer button')
+  await manager.getByText('Recheck question').waitFor()
+  const saved = manager.waitForResponse(r => r.url().includes('/feedback/'))
+  await manager.getByLabel('Rate this answer').selectOption('missing_evidence')
+  assert.equal((await saved).status(),204)
+  await upload(manager,'Leave.txt','Annual leave is 24 days.','department:field-sales')
+  await manager.getByText('Recheck question').click()
+  await manager.locator('.answer',{hasText:'24 days'}).waitFor()
+  await manager.locator('.source').waitFor()
+  await admin.reload()
+  await admin.getByText('Re-index',{exact:true}).click()
+  await admin.locator('.document-row',{hasText:'v2 · indexed'}).waitFor()
+  await admin.getByText('Change audience').click()
+  await admin.getByLabel('New audience').selectOption('admins')
+  await admin.getByText('Save audience').click()
+  await admin.locator('.document-row', {hasText:'Admins only'}).waitFor()
+  await manager.reload()
+  await manager.locator('.overview').waitFor()
+  await manager.getByText('No documents shared yet.').waitFor()
+  await admin.getByText('Recent activity').click()
+  await admin.locator('.activity',{hasText:'document.reindex'}).waitFor()
+  for (const page of [admin, manager]) {
+    for (const width of [1280,390,320]) {
+      await page.setViewportSize({width,height:850})
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+    }
+  }
+  console.log('PASS settings, manager grants, team upload, feedback, recheck, re-index, audit and layout')
+}
+
+async function main() {
+  const browser = await chromium.launch({channel:'chrome',headless:true})
+  try { await run(browser) } finally { await browser.close() }
+}
+main().catch(e => { console.error(e); process.exitCode = 1 })

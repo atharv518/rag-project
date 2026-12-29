@@ -1,7 +1,7 @@
 """Authorize before consuming a bounded raw upload. Never accept owner or bucket fields."""
 
 import asyncio
-from typing import Annotated, Literal
+from typing import Annotated
 from urllib.parse import unquote
 from uuid import UUID
 
@@ -50,11 +50,18 @@ async def receive(request: Request, limit: int) -> bytes:
     return bytes(data)
 
 
+async def upload_scope(user: Actor, org_id: UUID):
+    return CompanyScope(user.id, org_id)
+
+
 def routes(prefix: str, read_scope, write_scope):
     api = APIRouter(prefix=prefix, route_class=BrowserRoute)
     uploads = APIRouter(prefix=prefix, route_class=UploadRoute, dependencies=limited)
     Reader = Annotated[Scope, Depends(read_scope)]
     Writer = Annotated[Scope, Depends(write_scope)]
+    Uploader = Annotated[
+        Scope, Depends(upload_scope if write_scope is admin_scope else personal_scope)
+    ]
 
     @api.get("")
     async def list_documents(db: DB, scope: Reader) -> list[DocumentInfo]:
@@ -66,13 +73,15 @@ def routes(prefix: str, read_scope, write_scope):
         request: Request,
         db: DB,
         config: Config,
-        scope: Writer,
+        scope: Uploader,
         x_file_name: Annotated[str, Header(description="Percent-encoded UTF-8 filename")],
-        x_audience: Annotated[Literal["members", "admins"] | None, Header()] = None,
+        x_audience: Annotated[str | None, Header(max_length=80)] = None,
         doc_id: UUID | None = None,
     ) -> Accepted:
         if request.query_params or (x_audience and (doc_id or not isinstance(scope, CompanyScope))):
             raise AppValidationError("Scope and existing audience are fixed by the workspace.")
+        if isinstance(scope, CompanyScope):
+            await documents.audience_fields(db, scope, x_audience or "admins", bool(doc_id))
         if doc_id:
             _, candidate = await managed(db, scope, doc_id)
             if candidate and candidate.state != "failed":
@@ -95,11 +104,21 @@ def routes(prefix: str, read_scope, write_scope):
                 name,
                 kind,
                 data,
-                isinstance(scope, CompanyScope) and x_audience != "members",
+                x_audience or "admins",
                 doc_id,
             )
         queue.wake.set()
         return Accepted(id=result)
+
+    @api.post("/{doc_id}/reindex", status_code=202, dependencies=limited)
+    async def reindex_document(
+        request: Request, db: DB, config: Config, scope: Writer, doc_id: UUID
+    ) -> Accepted:
+        await documents.reindex(
+            db, config, scope, request.cookies.get(ACCESS, ""), request.state.request_id, doc_id
+        )
+        request.app.state.ingestion.wake.set()
+        return Accepted(id=doc_id)
 
     @api.post("/{doc_id}/retry", status_code=202, dependencies=limited)
     async def retry_document(request: Request, db: DB, scope: Writer, doc_id: UUID) -> Accepted:

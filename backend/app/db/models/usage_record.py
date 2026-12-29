@@ -72,6 +72,9 @@ class UsageRecord(Base):
         nullable=False,
     )
 
+    department: Mapped[str | None] = mapped_column(String(48))
+    gap: Mapped[str | None] = mapped_column(String(48))
+
     # Relationships
     user: Mapped[User | None] = relationship(
         "User",
@@ -81,4 +84,3 @@ class UsageRecord(Base):
         "Organization",
         back_populates="usage_records",
     )
-

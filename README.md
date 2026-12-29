@@ -1,6 +1,6 @@
 # NovaKnowledge
 
-NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 5 adds streamed questions and answers with citations, workspace history and an offline semantic benchmark. The demo uses local embeddings and returns a passage from an authorized document or asks for more detail.
+NovaKnowledge is a multi-tenant knowledge assistant in development. Phase 6 adds department access, company administration, answer feedback and aggregate reporting. The demo uses local embeddings and returns a passage from an authorized document or asks for more detail.
 
 The local planning folder `sources/` contains the v3 roadmap and the phase audit records. Git excludes these working documents.
 
@@ -59,14 +59,16 @@ The Playwright walkthrough uses the same local development setup as `frontend/te
 
 ## Document walkthrough
 
-Sign in and upload a synthetic PDF with selectable text, DOCX, UTF-8 TXT or Markdown file in Personal. Watch the status change to indexed and check the passage count. Replace the file, check the version and delete it. In a company, admins can choose **Admins only** (the default) or **All members**. Check visibility from a second account. Company members can list permitted documents. Only admins manage them. Personal files belong to the signed-in user.
+Sign in and upload a synthetic PDF with selectable text, DOCX, UTF-8 TXT or Markdown file in Personal. Watch the status change to indexed and check the passage count. Replace the file, check the version and delete it. Company admins can select or change the audience. Managers can upload according to their department and grants. Admins manage existing company files. Personal files belong to the signed-in user.
 
 The API uses either `/api/v1/personal/documents` or `/api/v1/org/{org_id}/documents`. All POSTs require the browser headers described below. File requests use a raw body, matching Content-Type and percent-encoded UTF-8 `X-File-Name`. The default upload cap is 20 MiB. Other browser mutations retain their 16 KiB limit.
 
 | Method and suffix | Result |
 | --- | --- |
 | GET collection | Lists authorized files, active versions, audiences, processing state, passage counts and any replacement state. |
-| POST collection | Uploads a new file. Company uploads accept `X-Audience` set to `admins` or `members`. Returns 202 with a document ID. |
+| POST collection | Returns 202 with a document ID. Company uploads accept `X-Audience` values `admins` (default), `members`, `department:<slug>`, `role:manager`, `role:employee` or `grant:<user UUID>`. |
+| POST `/{id}/audience` | Company admins can change the file audience with an `audience` string. The same restrictions apply to all chunks, history and citations immediately. |
+| POST `/{id}/reindex` | Verifies the stored bytes and queues a fresh index through the replacement workflow. The version changes on publication. |
 | POST `/{id}/replace` | Queues a new source with the same audience. A successful transaction replaces all passages, increments the version and retires old citation IDs. |
 | POST `/{id}/retry` | Retries a failed source. Concurrent attempts return 409 while a job is active. A scan with no text needs a replacement with selectable text. |
 | POST `/{id}/delete` | Removes the document and its vectors atomically. Private object cleanup runs in the background. |
@@ -80,12 +82,36 @@ Each API process runs up to MAX_INGESTION_CONCURRENCY workers (default 3) and ac
 ## Organization walkthrough
 
 1. Sign in and choose **Create company**. Enter a name and unique slug such as `nova-tech`. You become the first admin. The UUID in the workspace URL selects the company.
-2. Enter a teammate's email and role. Select **Create code** and share the code privately. It is visible once and valid for 48 hours. Revoke and reissue a lost code. There is no automated email delivery.
+2. Enter a teammate's email and role. Select **Create code** and share the code privately. It is visible once and valid for 48 hours. Revoke and reissue a lost code. Select **Also send by email** to request SMTP delivery.
 3. In a different browser profile, register or sign in with the invited address and select **Join with code**. The recipient needs both the matching account and code. Use synthetic accounts until mailbox verification is available.
-4. Try switching between Personal, Public AI and the joined company. Create another organization to compare independent roles. Only admins manage invitations and members. Every company must keep an active admin.
+4. Try switching between Personal, Public AI and the joined company. Create another organization to compare independent roles. Admins manage members and may delegate employee invitations to managers. Every company must keep an active admin.
 5. Remove the teammate, then revisit the saved URL in their session. Access must fail while their personal workspace remains available. Server checks run on each request. Open tabs refresh on return and every 30 seconds while visible.
 
 The optional browser smoke test at `frontend/tests/workspaces.cjs` uses Playwright with Chrome and creates synthetic rows in the local development database. Start Vite with `npm run dev -- --host 127.0.0.1 --strictPort` and run `node frontend/tests/workspaces.cjs` from the root with Playwright available to Node.
+
+## Phase 6 administration
+
+In **Members**, expand **Access** to set one department per membership. Use a lowercase slug up to 48 characters. Reusing that slug within the company restores access to its department files. Clear the field to remove department access. These controls never apply to personal files.
+
+| Capability | Admin | Manager | Employee |
+| --- | --- | --- | --- |
+| Ask questions | Permitted sources | Permitted sources | Permitted sources |
+| Company files | Manage all | Upload to own department, company-wide by grant | Read permitted files |
+| Invitations | All roles and revocation | Employees by grant | None |
+| Membership, grants and company name | Manage | None | None |
+| Report | Company and admin activity | Own department only | None |
+
+Both manager grants default off and reset on role change. Revoking invite rights cancels pending invitations from that issuer. Individual file grants bind to the current membership. Rejoining does not restore them. Admins retain oversight of company files. Keep private employee records out of the shared library.
+
+Under `/org/{org_id}`, GET `/access` for your permissions and tasks, POST `/members/{user_id}/access` to replace department and both flags (`can_invite`, `can_publish`), POST `/settings` with a name, and GET `/report` without filters. The server derives report scope. The dashboard refreshes every 30 seconds while visible and on demand.
+
+Each chat workspace accepts POST `/feedback/{key}` with one rating on your own visible exchange. Ratings replace earlier selections. Reports exclude personal and public activity. They count company chat usage from the last 14 days, including a comparison of the last seven days with the preceding seven. The department is captured at question time. Earlier usage lacks department and refusal labels. Company totals may include those earlier questions. Feedback reflects the latest rating on retained turns.
+
+Unanswered questions map to a fixed topic vocabulary. Only groups with three or more distinct askers appear. Small weekly splits stay hidden. No chat text is exposed. Review recurring feedback categories using invented examples for evaluation. Admins assign a topic to a member in **Knowledge gaps and feedback** via POST `/assignments` with `topic` and `user_id`. After indexing, the original asker can use **Recheck question** on the unanswered turn. Close the task with a null assignee. Rechecks are new queries and consume normal quota.
+
+Email is opt-in. Configure `SMTP_HOST`, `SMTP_FROM`, `SMTP_PORT` (implicit TLS, default 465) and optional `SMTP_USER` and `SMTP_PASSWORD` in the backend environment or Compose shell. A delivery failure leaves the one-time code available for manual sharing. The local test mocks SMTP. Mailbox ownership verification remains a prerequisite for real company use.
+
+Migration `0009_administration` adds scoped access fields, event outcomes, feedback and a protected assignment table. Downgrade loses these fields and leaves restricted files admin-only. Back up before rolling back. For a full local run enable both NOVA_LIVE_TESTS and NOVA_BENCHMARK after preparing the model. From frontend, run `npm run test:e2e:workspaces`, `npm run test:e2e:chat` and `npm run test:e2e:admin` against the development stack with Chrome installed.
 
 ### Workspace API
 
@@ -97,7 +123,7 @@ All paths use `/api/v1`. Mutations require the same browser headers as authentic
 | `/invitations/accept` | POST a private code. The server supplies the company and role from the invitation. |
 | `/org/{org_id}` | GET current membership and workspace details. |
 | `/org/{org_id}/team` | GET members and pending invitations as an admin. |
-| `/org/{org_id}/invitations` | POST email and role as an admin. POST to `/invitations/{invite_id}/revoke` under the same company to revoke. |
+| `/org/{org_id}/invitations` | POST email and role, optionally with `deliver: true`. Granted managers may invite employees. POST to `/invitations/{invite_id}/revoke` under the same company to revoke. |
 | `/org/{org_id}/members/{user_id}/role` | POST the new role. POST to the sibling `remove` action to remove the membership. |
 | `/personal` or `/org/{org_id}` with `/citations/{chunk_id}` or `/history` | GET a visible indexed passage or the last 20 visible citation opens by this user in this workspace. |
 

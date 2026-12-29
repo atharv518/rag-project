@@ -31,6 +31,11 @@ services:
       APP_ENV: development
       EMBEDDING_PROVIDER: potion
       CHAT_PROVIDER: extractive
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       DATABASE_URL: postgresql+asyncpg://nova_dev:local_only@db:5432/nova_dev
     volumes:
       - documents:/srv/.documents

@@ -32,6 +32,8 @@ async def references(db: AsyncSession, scope: ChatScope, ids: set[str]):
 def present(turn: ChatTurn, refs: dict[str, Reference]) -> Turn:
     allowed = all(key in refs and refs[key].version == v for key, v in turn.sources.items())
     return Turn(
+        key=turn.key,
+        feedback=turn.feedback if allowed else None,
         conversation_id=turn.conversation_id,
         created_at=turn.created_at,
         messages=turn.messages if allowed else [],

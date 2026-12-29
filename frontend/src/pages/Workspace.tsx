@@ -8,10 +8,11 @@ import { Guest } from './Guest'
 import { Chat } from './Chat'
 import { Documents } from './Documents'
 import { Personal } from './Personal'
-import { Organization, type Company, type Team } from './Organization'
+import { Organization, type Company, type Team, type Access } from './Organization'
+import type { Report } from './Dashboard'
 import './workspace.css'
 
-type Selection = { companies: Company[]; company?: Company; team?: Team }
+type Selection = { companies: Company[]; company?: Company; team?: Team; access?: Access; report?: Report }
 export type Submit = <T>(path: string, data: unknown, success?: (result: T) => void) => Promise<void>
 
 // The parent keys this entire tree by account and path. No private state survives a switch.
@@ -43,13 +44,16 @@ export function Workspace({ user, path }: {user: Profile; path: string}) {
           if (!current || current.role !== previous?.company?.role) return { companies }
           return { ...previous, companies }
         })
-        let company, team
+        let company, team, access, report
         if (org && /^\/org\/[a-f0-9-]{36}$/.test(path)) {
           company = await request<Company>(path, undefined, signal, user.id)
+          access = await request<Access>(path + '/access', undefined, signal, user.id)
           if (company.role === 'admin') team = await request<Team>(path + '/team', undefined, signal, user.id)
+          if (company.role === 'admin' || (company.role === 'manager' && access.department))
+            report = await request<Report>(path + '/report', undefined, signal, user.id)
         }
         if (signal.aborted) return
-        setSelection({ companies, company, team })
+        setSelection({ companies, company, team, access, report })
         setFailure('')
       } catch (e) {
         if (signal.aborted) return
@@ -143,7 +147,8 @@ export function Workspace({ user, path }: {user: Profile; path: string}) {
       {path === '/personal' && <Documents path={path} account={user.id} busy={busy} submit={submit}/>}
       {path === '/guest' && <Guest/>}
       {org && !failure && (selection?.company
-        ? <Organization company={selection.company} team={selection.team} user={user} busy={busy} submit={submit}/>
+        ? <Organization company={selection.company} team={selection.team} user={user} busy={busy} submit={submit}
+            access={selection.access} report={selection.report} refresh={retry}/>
         : <p role="status">{!/^\/org\/[a-f0-9-]{36}$/.test(path) ? 'Workspace unavailable.' : 'Opening workspace…'}</p>)}
       {(join || path === '/create') && <section>
         <p className="eyebrow">Organizations</p>

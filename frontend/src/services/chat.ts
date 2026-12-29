@@ -15,6 +15,8 @@ export interface Reference {
 }
 
 export interface Turn {
+  key: string
+  feedback: string | null
   conversation_id: string
   created_at: string
   messages: { role: 'user' | 'assistant'; content: string }[]

@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     # Application
     # ------------------------------------------------------------------ #
     APP_ENV: Literal["development", "testing", "staging", "production"] = "development"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 465
+    SMTP_FROM: str = ""
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = Field(default="", repr=False)
     APP_DEBUG: bool = True
     APP_CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
@@ -164,8 +169,10 @@ class Settings(BaseSettings):
             raise ValueError("DATABASE_URL must not be empty.")
 
         if self.EMBEDDING_DIMENSIONS != SCHEMA_EMBEDDING_DIMENSIONS:
-            raise ValueError("EMBEDDING_DIMENSIONS must match the 768-dimensional schema. "
-                             "Use a new migration and re-index before changing it.")
+            raise ValueError(
+                "EMBEDDING_DIMENSIONS must match the 768-dimensional schema. "
+                "Use a new migration and re-index before changing it."
+            )
 
         if self.CHUNK_SIZE_TOKENS <= 0:
             raise ValueError("CHUNK_SIZE_TOKENS must be positive.")
@@ -213,7 +220,9 @@ class Settings(BaseSettings):
 
         if self.APP_ENV == "production":
             if any("localhost" in o.lower() or "127.0.0.1" in o for o in self.APP_CORS_ORIGINS):
-                raise ValueError("Localhost origins are disallowed in APP_CORS_ORIGINS in production.")
+                raise ValueError(
+                    "Localhost origins are disallowed in APP_CORS_ORIGINS in production."
+                )
             if self.ALLOW_ORG_DATA_ON_FREE_TIER:
                 raise ValueError("ALLOW_ORG_DATA_ON_FREE_TIER must be false in production.")
 

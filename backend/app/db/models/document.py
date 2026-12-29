@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 
 class DocumentStatus(str, enum.Enum):
     """Lifecycle statuses for document ingestion."""
+
     pending = "pending"
     processing = "processing"
     indexed = "indexed"
@@ -44,6 +45,7 @@ class DocumentStatus(str, enum.Enum):
 
 class DocumentVisibility(str, enum.Enum):
     """Visibility scope of documents."""
+
     public = "public"
     personal = "personal"
     organization = "organization"
@@ -54,7 +56,14 @@ class Document(Base, TimestampMixin):
 
     __tablename__ = "documents"
     __table_args__ = (
-        CheckConstraint("NOT admin_only OR visibility = 'organization'", name="ck_documents_audience"),
+        CheckConstraint(
+            "num_nonnulls(department, grant_id, reader_role) = 0 OR "
+            "(admin_only AND num_nonnulls(department, grant_id, reader_role) = 1)",
+            name="ck_document_restriction",
+        ),
+        CheckConstraint(
+            "NOT admin_only OR visibility = 'organization'", name="ck_documents_audience"
+        ),
         CheckConstraint(
             "(visibility = 'public' AND owner_user_id IS NULL AND organization_id IS NULL) OR "
             "(visibility = 'personal' AND owner_user_id IS NOT NULL AND organization_id IS NULL) OR "
@@ -85,6 +94,10 @@ class Document(Base, TimestampMixin):
         nullable=False,
     )
     admin_only: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
+    department: Mapped[str | None] = mapped_column(String(48))
+    # Opaque membership IDs are never reused. Removing a member leaves the file restricted.
+    grant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    reader_role: Mapped[str | None] = mapped_column(String(16))
     version: Mapped[int] = mapped_column(Integer, server_default="1")
     embedding_model: Mapped[str | None] = mapped_column(String(100))
     chunk_count: Mapped[int] = mapped_column(Integer, server_default="0")
@@ -156,4 +169,3 @@ def validate_ownership(mapper, connection, target: Document) -> None:
     actual = (target.owner_user_id is not None, target.organization_id is not None)
     if expected.get(visibility) != actual:
         raise ValueError("Document owner and organization must match visibility")
-

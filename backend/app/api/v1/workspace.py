@@ -5,7 +5,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 
-from app.api.v1.identity import DB, BrowserRoute, get_current_user, limit_requests
+from app.api.v1.identity import DB, BrowserRoute, Config, get_current_user, limit_requests
 from app.core.errors import AuthenticationError
 from app.db.models import User
 from app.repositories import evidence
@@ -77,8 +77,10 @@ async def team(db: DB, company: Admin) -> Team:
 
 
 @router.post("/org/{org_id:uuid}/invitations", status_code=201, dependencies=limited)
-async def issue_invitation(db: DB, user: Actor, company: Admin, form: Invite) -> Issued:
-    return await service.issue(db, user.id, company.id, form)
+async def issue_invitation(
+    db: DB, user: Actor, org_id: UUID, form: Invite, config: Config
+) -> Issued:
+    return await service.issue(db, user.id, org_id, form, config)
 
 
 @router.post(

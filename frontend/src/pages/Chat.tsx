@@ -148,6 +148,13 @@ export function Chat({path, account, quota, onQuota, prompts, refresh}: Props) {
     }
   }
 
+  async function rate(key: string, rating: string) {
+    try {
+      await request(path + '/feedback/' + key, {rating}, undefined, account)
+      setTurns(rows => rows.map(t => t.key === key ? {...t, feedback:rating} : t))
+    } catch (e) { setError(messageFor(e)) }
+  }
+
   function ask(text: string) {
     void send({ request_id: crypto.randomUUID(), question:text.trim(), conversation_id:selected || undefined })
   }
@@ -180,6 +187,20 @@ export function Chat({path, account, quota, onQuota, prompts, refresh}: Props) {
           <p className="answer">{turn.messages[1].content}</p>
           {turn.sources.map(ref => <button className="source" key={ref.id}
             onClick={() => void open(ref, turn.messages[1].content)}>{location(ref)}</button>)}
+          <div className="review">
+            <select aria-label="Rate this answer" value={turn.feedback || ''}
+              onChange={e => void rate(turn.key, e.target.value)}>
+              <option value="" disabled>Rate this answer</option>
+              <option value="helpful">Helpful</option>
+              <option value="unhelpful">Unhelpful</option>
+              <option value="incorrect">Incorrect answer</option>
+              <option value="wrong_citation">Wrong citation</option>
+              <option value="outdated">Outdated information</option>
+              <option value="missing_evidence">Missing evidence</option>
+            </select>
+            {!turn.sources.length && <button disabled={!!current || exhausted}
+              onClick={() => ask(turn.messages[0].content)}>Recheck question</button>}
+          </div>
         </article>)}
       {current && <article><p className="question">{current.question}</p>
         <p className="answer">{answer || 'Searching documents…'}</p></article>}

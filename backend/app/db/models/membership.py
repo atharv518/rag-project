@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, UniqueConstraint, func
+from sqlalchemy import DateTime, Enum, ForeignKey, String, UniqueConstraint, false, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 class MembershipRole(str, enum.Enum):
     """Roles supported within an organization."""
+
     admin = "admin"
     manager = "manager"
     employee = "employee"
@@ -66,6 +67,10 @@ class Membership(Base):
         nullable=False,
     )
 
+    department: Mapped[str | None] = mapped_column(String(48))
+    can_invite: Mapped[bool] = mapped_column(server_default=false())
+    can_publish: Mapped[bool] = mapped_column(server_default=false())
+
     # Relationships
     user: Mapped[User] = relationship(
         "User",
@@ -75,4 +80,3 @@ class Membership(Base):
         "Organization",
         back_populates="memberships",
     )
-

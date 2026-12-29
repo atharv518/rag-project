@@ -26,7 +26,14 @@ class RoleChange(Input):
     role: MembershipRole
 
 
+class Access(Input):
+    department: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,47}$")
+    can_invite: bool = False
+    can_publish: bool = False
+
+
 class Invite(RoleChange):
+    deliver: bool = False
     email: EmailStr = Field(max_length=254)
 
 
@@ -43,10 +50,11 @@ class Pending(BaseModel):
 
 
 class Issued(Pending):
+    delivery: str = "manual"
     code: str
 
 
-class Member(BaseModel):
+class Member(Access):
     id: UUID
     email: str
     role: MembershipRole
